@@ -12,40 +12,8 @@ import json
 import math
 import os
 import struct
-import subprocess
-import sys
-import tempfile
 
-REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-CLI = [sys.executable, os.path.join(REPO, 'bin', 'blender_cli.py')]
-TMP = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='bs-smoke-')
-os.makedirs(TMP, exist_ok=True)
-resultados, fallas = {}, []
-
-
-def cli(*args):
-    p = subprocess.run(CLI + list(args), capture_output=True, text=True, encoding='utf-8', errors='replace')
-    try:
-        return json.loads(p.stdout)
-    except ValueError:
-        return {'ok': False, 'error': 'salida no JSON', 'stdout': p.stdout[-800:], 'stderr': p.stderr[-800:]}
-
-
-def check(nombre, cond, detalle=None):
-    resultados[nombre] = 'ok' if cond else 'FALLA'
-    if not cond:
-        fallas.append({nombre: detalle})
-
-
-def ruta(n):
-    return os.path.join(TMP, n)
-
-
-def script(nombre, codigo):
-    p = ruta(nombre)
-    with open(p, 'w', encoding='utf-8') as f:
-        f.write(codigo)
-    return p
+from comun import REPO, check, cli, ruta, script, terminar
 
 
 def glb_json(path):
@@ -404,5 +372,4 @@ r = cli('build', '--file', ruta('pieza.blend'), '--spec', ruta('malo.json'), '--
 check('entrada inválida da error', not r.get('ok') and 'aliasing' in (r.get('error') or ''), r.get('error'))
 check('el archivo no se tocó', os.path.getmtime(ruta('pieza.blend')) == antes)
 
-print(json.dumps({'ok': not fallas, 'carpeta': TMP, 'pruebas': resultados, 'fallas': fallas}, ensure_ascii=False, indent=1))
-sys.exit(1 if fallas else 0)
+terminar()

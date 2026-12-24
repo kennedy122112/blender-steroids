@@ -2803,6 +2803,10 @@ def op_check(args):
         (la, ha), (lb, hb) = boxes[a], boxes[b]
         return all(la[i] - m <= hb[i] and lb[i] - m <= ha[i] for i in range(3))
 
+    def contenida(a, b):
+        (la, ha), (lb, hb) = boxes[a], boxes[b]
+        return all(lb[i] <= la[i] and ha[i] <= hb[i] for i in range(3))
+
     tocando = {n: set() for n in names}
     cruces = []
     for i, a in enumerate(names):
@@ -2816,6 +2820,10 @@ def op_check(args):
                 # ¿a menos de tol? distancia mínima aproximada con la muestra de vértices
                 toca = any((tb.find_nearest(v)[3] or 1e9) <= tol for v in sa) or \
                     any((ta.find_nearest(v)[3] or 1e9) <= tol for v in sb)
+            if not toca:
+                # encerrada sin tocar las paredes: no flota, está enterrada (y no se ve)
+                toca = (contenida(a, b) and _inside_fraction(sa, tb) >= 0.9) or \
+                    (contenida(b, a) and _inside_fraction(sb, ta) >= 0.9)
             if not toca:
                 continue
             tocando[a].add(b)
