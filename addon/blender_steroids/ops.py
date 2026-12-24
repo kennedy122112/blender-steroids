@@ -16,7 +16,7 @@ import traceback
 from mathutils import Euler, Matrix, Vector
 from mathutils.geometry import tessellate_polygon
 
-from . import formato, mascaras, vistas
+from . import formato, mascaras, validar, vistas
 from .formato import color, hexcolor, r3, srgb, vec3
 
 # ----------------------------------------------------------------------------------- utilidades
@@ -1185,7 +1185,6 @@ def _apply_data(o, spec, warnings):
             cu.align_y = 'CENTER'
         if 'text' in spec or not cu.body:
             cu.body = str(spec.get('text', spec.get('name')))
-        # con spec.get a la vista: así el aviso de claves mal escritas sabe que se usan
         for attr, v in (('size', spec.get('size')), ('extrude', spec.get('extrude')),
                         ('bevel_depth', spec.get('bevelDepth'))):
             if v is not None:
@@ -1631,42 +1630,47 @@ def _apply_motion(a, warnings):
     return dict(info, object=o.name, channel=canal, frameRange=[f0, f1], fps=fps)
 
 
+def _apply_keys(a):
+    """Una entrada de animation con `keys`: rehace las claves de esa propiedad. Devuelve cuántas puso."""
+    o = _obj(a['object'])
+    prop = a.get('property', 'location')
+    target, path = (o.data, prop[5:]) if prop.startswith('data.') else (o, prop)
+    if path == 'rotation':
+        path = 'rotation_euler'
+    # rehacer la animación de esa propiedad: se quitan sus claves anteriores
+    bag = _fcurve_bag(o) if target is o else None
+    if bag is not None:
+        for fc in [fc for fc in bag.fcurves if fc.data_path == path]:
+            bag.fcurves.remove(fc)
+    for k in a['keys']:
+        v = k['value']
+        if path == 'rotation_euler':
+            v = [math.radians(x) for x in vec3(v)]
+        elif path in ('location', 'scale'):
+            v = vec3(v, (1, 1, 1) if path == 'scale' else (0, 0, 0))
+        elif path == 'color' or path.endswith('color'):
+            v = color(v)[:3]
+        setattr(target, path, v)
+        target.keyframe_insert(data_path=path, frame=float(k['frame']))
+    interp = a.get('interpolation', '').upper()
+    bag = _fcurve_bag(o) if target is o else None
+    if interp and bag is not None:
+        for fc in bag.fcurves:
+            if fc.data_path == path:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = interp
+    return len(a['keys'])
+
+
 def _apply_animation(anims, warnings, armado):
     out = 0
     for a in anims:
         if 'motion' in a:
-            r = _apply_motion(a, warnings)
+            r = _con_nombre(a['object'], _apply_motion, a, warnings)
             armado.movimientos.append(r)
             out += r['frames']
-            continue
-        o = _obj(a['object'])
-        prop = a.get('property', 'location')
-        target, path = (o.data, prop[5:]) if prop.startswith('data.') else (o, prop)
-        if path == 'rotation':
-            path = 'rotation_euler'
-        # rehacer la animación de esa propiedad: se quitan sus claves anteriores
-        bag = _fcurve_bag(o) if target is o else None
-        if bag is not None:
-            for fc in [fc for fc in bag.fcurves if fc.data_path == path]:
-                bag.fcurves.remove(fc)
-        for k in a['keys']:
-            v = k['value']
-            if path == 'rotation_euler':
-                v = [math.radians(x) for x in vec3(v)]
-            elif path in ('location', 'scale'):
-                v = vec3(v, (1, 1, 1) if path == 'scale' else (0, 0, 0))
-            elif path == 'color' or path.endswith('color'):
-                v = color(v)[:3]
-            setattr(target, path, v)
-            target.keyframe_insert(data_path=path, frame=float(k['frame']))
-            out += 1
-        interp = a.get('interpolation', '').upper()
-        bag = _fcurve_bag(o) if target is o else None
-        if interp and bag is not None:
-            for fc in bag.fcurves:
-                if fc.data_path == path:
-                    for kp in fc.keyframe_points:
-                        kp.interpolation = interp
+        else:
+            out += _con_nombre(a['object'], _apply_keys, a)
     return out
 
 
@@ -1728,6 +1732,8 @@ def _con_nombre(name, fn, *args):
     try:
         return fn(*args)
     except Exception as e:
+        if '«%s»' % name in str(e):
+            raise
         e.args = ('«%s»: %s' % (name, e.args[0] if e.args else e),) + tuple(e.args[1:])
         raise
 
@@ -1741,7 +1747,7 @@ def _limpiar(spec, cambios):
             if o and o.type == t and 'bs_geom' not in o and 'bs_spec' not in o:
                 bpy.data.objects.remove(o, do_unlink=True)
                 cambios['removed'].append(n)
-    for n in spec.get('delete', []):
+    for n in spec.get('delete') or []:
         o = bpy.data.objects.get(n)
         if o:
             bpy.data.objects.remove(o, do_unlink=True)
@@ -1848,36 +1854,40 @@ def _pieza(os_, armado, warnings, cambios):
     return o, os_
 
 
+def _relacionar_una(o, os_, warnings):
+    if 'parent' in os_:
+        p = _obj(os_['parent']) if os_['parent'] else None
+        if o.parent != p:
+            mw = o.matrix_world.copy()
+            o.parent = p
+            if p is not None:
+                o.matrix_parent_inverse = p.matrix_world.inverted()
+            o.matrix_world = mw
+    if 'dimensions' in os_:
+        bpy.context.view_layer.update()
+        o.dimensions = vec3(os_['dimensions'])
+    if 'modifiers' in os_:
+        _apply_modifiers(o, os_['modifiers'], warnings)
+    for c in [c for c in o.constraints if c.name == 'bs_track']:
+        o.constraints.remove(c)
+    if os_.get('lookAt') is not None:
+        if os_.get('track') and isinstance(os_['lookAt'], str):
+            c = o.constraints.new('TRACK_TO')
+            c.name = 'bs_track'
+            c.target = _obj(os_['lookAt'])
+            c.track_axis, c.up_axis = 'TRACK_NEGATIVE_Z', 'UP_Y'
+        else:
+            bpy.context.view_layer.update()
+            _look_at(o, os_['lookAt'])
+
+
 def _relacionar(objs, warnings):
     """2ª pasada: lo que depende de otros objetos (padre, medidas finales, modificadores, mirar a).
     Sin el update del principio, los objetos recién creados tienen matrix_world en cero y al
     emparentarlos perderían su posición."""
     bpy.context.view_layer.update()
     for o, os_ in objs:
-        if 'parent' in os_:
-            p = _obj(os_['parent']) if os_['parent'] else None
-            if o.parent != p:
-                mw = o.matrix_world.copy()
-                o.parent = p
-                if p is not None:
-                    o.matrix_parent_inverse = p.matrix_world.inverted()
-                o.matrix_world = mw
-        if 'dimensions' in os_:
-            bpy.context.view_layer.update()
-            o.dimensions = vec3(os_['dimensions'])
-        if 'modifiers' in os_:
-            _apply_modifiers(o, os_['modifiers'], warnings)
-        for c in [c for c in o.constraints if c.name == 'bs_track']:
-            o.constraints.remove(c)
-        if os_.get('lookAt') is not None:
-            if os_.get('track') and isinstance(os_['lookAt'], str):
-                c = o.constraints.new('TRACK_TO')
-                c.name = 'bs_track'
-                c.target = _obj(os_['lookAt'])
-                c.track_axis, c.up_axis = 'TRACK_NEGATIVE_Z', 'UP_Y'
-            else:
-                bpy.context.view_layer.update()
-                _look_at(o, os_['lookAt'])
+        _con_nombre(os_['name'], _relacionar_una, o, os_, warnings)
 
 
 def _colocar(objs, warnings):
@@ -1886,53 +1896,108 @@ def _colocar(objs, warnings):
     for o, os_ in objs:
         if os_.get('attach'):
             bpy.context.view_layer.update()
-            _attach(o, os_, warnings)
+            _con_nombre(os_['name'], _attach, o, os_, warnings)
         if os_.get('onSurface') and o.type == 'MESH':
             bpy.context.view_layer.update()
-            _on_surface(o, os_, warnings)
+            _con_nombre(os_['name'], _on_surface, o, os_, warnings)
     bpy.context.view_layer.update()
     for o, os_ in objs:
         if o.type == 'CAMERA' and os_.get('frame'):
-            frame_camera(o, os_['frame'], os_.get('view', 'iso'), float(os_.get('margin', 1.1)))
+            _con_nombre(os_['name'], frame_camera, o, os_['frame'], os_.get('view', 'iso'),
+                        float(os_.get('margin', 1.1)))
+
+
+def _hay_deshacer():
+    """Con Blender abierto y el deshacer global activado (Preferencias > Sistema). Sin él no se guardan
+    pasos de objetos, y pedirle a Blender que deshaga puede cerrarlo."""
+    return not bpy.app.background and bpy.context.preferences.edit.use_global_undo
 
 
 def _deshacer(mensaje):
-    """Un paso de deshacer con nombre (con Blender abierto): Ctrl+Z vuelve a antes de la operación."""
-    if not bpy.app.background:
+    """Un paso de deshacer con nombre: Ctrl+Z vuelve a antes de la operación. Devuelve si se guardó."""
+    if not _hay_deshacer():
+        return False
+    try:
+        with _ctx():
+            return bpy.ops.ed.undo_push(message='blender-steroids: ' + mensaje) == {'FINISHED'}
+    except Exception:
+        return False
+
+
+def _revisar(spec):
+    """Revisa el spec contra la escena abierta, sin tocarla. Corta si tiene errores; devuelve los avisos."""
+    s = _scene()
+    errores, avisos = validar.revisar(spec, [o.name for o in bpy.data.objects], spec.get('_baseDir'),
+                                      s.render.fps, s.render.fps_base)
+    validar.exigir(errores)
+    return avisos
+
+
+def _huella():
+    """Lo que hay en el archivo, para saber si deshacer lo devolvió a como estaba."""
+    h = {k: sorted(x.name for x in getattr(bpy.data, k))
+         for k in ('meshes', 'materials', 'collections', 'lights', 'cameras', 'curves', 'actions')}
+    h['objects'] = sorted((o.name, o.data.name if o.data else '', o.parent.name if o.parent else '',
+                           [m.name for m in o.modifiers], [round(x, 5) for f in o.matrix_basis for x in f])
+                          for o in bpy.data.objects)
+    return h
+
+
+def _o_nada(nombre, fn, *args):
+    """fn(*args), y si falla a mitad la escena vuelve a como estaba (con Blender abierto, con su propio
+    deshacer; sin interfaz no hace falta: el archivo solo se guarda si todo salió bien). Es para pedidos
+    enteros, no para llamarlo desde un script de `exec`: deshacer invalida los objetos que ya tenía."""
+    if bpy.app.background:
+        return fn(*args)
+    antes = _huella()
+    guardado = _deshacer('antes de ' + nombre)
+    try:
+        return fn(*args)
+    except Exception as e:
+        hecho = False
         try:
-            with _ctx():
-                bpy.ops.ed.undo_push(message='blender-steroids: ' + mensaje)
-        except Exception:
-            pass
+            # solo con los dos pasos guardados: si falta uno, deshacer iría más atrás de donde estaba
+            if guardado and _deshacer(nombre + ' que falló'):
+                with _ctx():
+                    hecho = bpy.ops.ed.undo() == {'FINISHED'}
+        except Exception as e2:
+            print('blender-steroids: no se pudo deshacer:', e2)
+        e.restaurada = hecho and _huella() == antes
+        raise
 
 
 def op_build(spec):
     """Crea o actualiza (por nombre) materiales, colecciones, objetos, luces, cámaras y animación."""
+    return _construir(spec, _revisar(spec))
+
+
+def _op_build_pedido(spec):
+    avisos = _revisar(spec)
+    return _o_nada('build', _construir, spec, avisos)
+
+
+def _construir(spec, warnings):
     from . import contours
-    warnings = []
     cambios = {'created': [], 'updated': [], 'removed': [], 'replaced': []}
     base_dir = spec.get('_baseDir')
     armado = _Armado(base_dir)
-    formato.claves_raras({k: v for k, v in spec.items() if k != 'objects'}, 'spec', warnings)
-    for os_ in spec.get('objects', []):
-        formato.claves_raras(os_, '«%s»' % os_.get('name', '?'), warnings)
 
     _limpiar(spec, cambios)
-    _apply_scene(spec.get('scene', {}), warnings, base_dir)
+    _apply_scene(spec.get('scene') or {}, warnings, base_dir)
     mats_new = []
-    for ms in spec.get('materials', []):
+    for ms in spec.get('materials') or []:
         _, was_new = build_material(ms, base_dir)
         if was_new:
             mats_new.append(ms['name'])
-    for cs in spec.get('collections', []):
+    for cs in spec.get('collections') or []:
         cs = {'name': cs} if isinstance(cs, str) else cs
         _collection(cs['name'], cs.get('parent'))
 
     objs = [p for p in (_pieza(formato.con_hoja(os_, spec.get('sheet')), armado, warnings, cambios)
-                        for os_ in spec.get('objects', [])) if p]
+                        for os_ in (spec.get('objects') or [])) if p]
     _relacionar(objs, warnings)
     _colocar(objs, warnings)
-    keys = _apply_animation(spec.get('animation', []), warnings, armado)
+    keys = _apply_animation(spec.get('animation') or [], warnings, armado)
     _deshacer('build')
 
     res = {'created': cambios['created'], 'updated': cambios['updated'], 'materialsCreated': mats_new,
@@ -3124,7 +3189,7 @@ OPS = {
     'ping': lambda a: {'pong': True},
     'info': op_info,
     'scene': op_scene,
-    'build': op_build,
+    'build': _op_build_pedido,
     'contour': op_contour,
     'exec': op_exec,
     'save': op_save,
@@ -3154,6 +3219,14 @@ def dispatch(req):
     try:
         out = fn(req.get('args') or {})
         return dict({'ok': True}, **out, _bridge=_bridge())
+    except validar.SpecInvalido as e:
+        return {'ok': False, 'error': str(e), 'sceneChanged': False, '_bridge': _bridge()}
     except Exception as e:
-        return {'ok': False, 'error': '%s: %s' % (type(e).__name__, e), 'trace': traceback.format_exc()[-4000:],
-                '_bridge': _bridge()}
+        out = {'ok': False, 'error': '%s: %s' % (type(e).__name__, e), 'trace': traceback.format_exc()[-4000:],
+               '_bridge': _bridge()}
+        if hasattr(e, 'restaurada'):
+            out['sceneChanged'] = not e.restaurada
+            out['hint'] = ('La escena volvió a como estaba antes del pedido.' if e.restaurada else
+                           'La escena quedó a medias: corrige el spec y repite el build, o vuelve a abrir el archivo '
+                           'sin guardar. Con «Deshacer global» activado en las Preferencias, vuelve sola.')
+        return out
