@@ -1,0 +1,76 @@
+{
+  "name": "EsqueletoBrizna",
+  "collection": "Brizna",
+  "joints": {
+    "hips": [0, 0, 0.44],
+    "neck": [0, 0, 0.72],
+    "head": [0, 0, 0.77],
+    "top": [0, 0, 1.13],
+    "shoulder.L": [0.12, 0, 0.67],
+    "elbow.L": [0.205, -0.001, 0.557],
+    "wrist.L": [0.268, -0.019, 0.425],
+    "hand.L": [0.29, -0.033, 0.34],
+    "hip.L": [0.077, 0, 0.42],
+    "knee.L": [0.083, -0.006, 0.262],
+    "ankle.L": [0.085, 0, 0.1],
+    "toe.L": [0.085, -0.13, 0.03]
+  },
+  "extra": [
+    { "name": "brote", "parent": "head", "head": [0, 0.01, 1.14], "tail": [0.03, 0.01, 1.28] }
+  ],
+  "parts": {
+    "Tunica": ["hips", "spine", "chest"],
+    "Cinto": "spine",
+    "Hebilla": "spine",
+    "Cuello": "chest",
+    "Cabeza": "head",
+    "Gorro": "head",
+    "Tallo": "brote",
+    "HojaGrande": "brote",
+    "HojaChica": "brote",
+    "BotaI": "foot.L",
+    "CanaBotaI": "foot.L",
+    "PiernaI": ["thigh.L", "shin.L"],
+    "BrazoI": ["upper_arm.L", "forearm.L"],
+    "ManoI": "hand.L",
+    "PulgarI": "hand.L",
+    "OrejaI": "head",
+    "BotaD": "foot.R",
+    "CanaBotaD": "foot.R",
+    "PiernaD": ["thigh.R", "shin.R"],
+    "BrazoD": ["upper_arm.R", "forearm.R"],
+    "ManoD": "hand.R",
+    "PulgarD": "hand.R",
+    "OrejaD": "head"
+  },
+  "poses": {
+    "saludo": { "upper_arm.L": { "side": 52, "forward": 14 }, "forearm.L": { "side": 68 }, "hand.L": { "side": 8 },
+      "chest": { "side": -5 }, "head": { "side": 9, "turn": 8 }, "upper_arm.R": { "side": 4 }, "brote": { "side": 8 } },
+    "saludo2": { "upper_arm.L": { "side": 52, "forward": 14 }, "forearm.L": { "side": 42 }, "hand.L": { "side": -16 },
+      "chest": { "side": -5 }, "head": { "side": 9, "turn": 8 }, "upper_arm.R": { "side": 4 },
+      "brote": { "side": -8 } },
+    "agachado": { "hips": { "move": [0, 0.05, -0.13], "forward": 22 }, "chest": { "forward": 14 },
+      "head": { "forward": -16 }, "upper_arm": { "forward": 48 }, "forearm": { "bend": 30 },
+      "brote": { "forward": 14 } }
+  },
+  "clips": [
+    { "name": "Caminar", "walk": { "cycle": 24, "cycles": 2 } },
+    { "name": "Saludar",
+      "keys": [
+        { "frame": 1, "pose": "reposo" },
+        { "frame": 12, "pose": "saludo" },
+        { "frame": 20, "pose": "saludo2" },
+        { "frame": 28, "pose": "saludo" },
+        { "frame": 36, "pose": "saludo2" },
+        { "frame": 48, "pose": "reposo" }
+      ] },
+    { "name": "Agacharse",
+      "keys": [
+        { "frame": 1, "pose": "reposo" },
+        { "frame": 16, "pose": "agachado" },
+        { "frame": 26, "pose": "agachado" },
+        { "frame": 42, "pose": "reposo" }
+      ] }
+  ],
+  "active": "Caminar"
+}

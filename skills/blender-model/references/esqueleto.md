@@ -1,0 +1,70 @@
+<!-- Parte de la skill blender-model: léela cuando SKILL.md te mande aquí. -->
+
+# Personajes con esqueleto (`blender-cli rig`)
+`blender-cli rig -Spec esqueleto.json [-Save x.blend]` le pone huesos a un personaje de **dos piernas** ya
+armado con `build`, une sus piezas y le hace clips con nombre. Ejemplo completo: `examples/brizna.json` (el
+personaje) y `examples/brizna/esqueleto.json` (su esqueleto; camina, saluda y se agacha).
+
+Orden: `build` → `check` y render hasta que el personaje quieto esté bien → `rig`. Si después cambias una
+pieza, repite `build` y luego `rig`: los dos se pueden repetir sin duplicar ni mover nada.
+
+```json
+{ "name": "Esqueleto",
+  "joints": { "hips": [0,0,0.44], "neck": [0,0,0.72], "head": [0,0,0.77], "top": [0,0,1.13],
+    "shoulder.L": [0.12,0,0.67], "elbow.L": [0.2,0,0.56], "wrist.L": [0.27,-0.02,0.42], "hand.L": [0.29,-0.03,0.34],
+    "hip.L": [0.077,0,0.42], "knee.L": [0.083,-0.006,0.26], "ankle.L": [0.085,0,0.1], "toe.L": [0.085,-0.13,0.03] },
+  "extra": [ { "name": "cola", "parent": "hips", "head": [0,0.1,0.42], "tail": [0,0.3,0.4] } ],
+  "parts": { "Cabeza": "head", "BotaI": "foot.L", "PiernaI": ["thigh.L","shin.L"], "Tunica": ["hips","spine","chest"] },
+  "poses": { "saludo": { "upper_arm.L": { "side": 52 }, "forearm.L": { "side": 68 }, "head": { "turn": 8 } } },
+  "clips": [ { "name": "Caminar", "walk": { "cycle": 24 } },
+             { "name": "Saludar", "keys": [ { "frame": 1, "pose": "reposo" }, { "frame": 12, "pose": "saludo" } ] } ],
+  "active": "Caminar" }
+```
+
+## Articulaciones (`joints`)
+Puntos del mundo, con el personaje modelado **mirando a -Y**. `.L` es la izquierda **del personaje**, el lado
+**+X** (a la derecha de la imagen, de frente). Da un solo lado: el otro sale por simetría respecto de `hips`.
+- Obligatorias: `hips`, `neck` (base del cuello), `top` (coronilla) y las cuatro de la pierna: `hip`, `knee`,
+  `ankle`, `toe`. Los brazos (`shoulder`, `elbow`, `wrist`, `hand` = punta de los dedos) se pueden omitir.
+- Opcionales: `head` (base de la cabeza; crea el hueso del cuello), `spine` y `chest`.
+- Ponlas **dentro** de las piezas, en el centro del grosor, y usa los mismos puntos que la `curve` del brazo o de
+  la pierna. La rodilla, un poco adelante (-Y) de la línea cadera-tobillo.
+- Huesos que salen: `root` (en el piso, mueve todo), `hips`, `spine`, `chest`, `neck`, `head` y por lado
+  `upper_arm`, `forearm`, `hand`, `thigh`, `shin`, `foot`. `extra` agrega otros (cola, hoja, antena).
+
+## Piezas (`parts`)
+- **Rígida**: `"Cabeza": "head"`. Sirve para cualquier objeto (también una luz, o la cámara en `root` para que
+  lo siga). Sus hijos (`parent`) van con ella: no hace falta nombrarlos.
+- **Blanda**: una lista de huesos seguidos, `["upper_arm.L", "forearm.L"]`. Solo mallas. Necesita vértices donde
+  se dobla: `tube` con `steps` 24 o más y el brazo o la pierna **en una sola pieza**. Si le faltan, avisa.
+- Lo que cuelga de una pieza blanda no se dobla con ella: nómbralo aparte con su hueso (una hebilla, en `spine`).
+- Mete el extremo de la pierna dentro de la bota y el del brazo dentro del torso: al doblar no se ve el corte.
+- La respuesta trae `unbound`: mallas que se ven y no van con el esqueleto. Debe quedar solo el escenario.
+
+## Poses
+Cada hueso gira en grados **desde como está modelado**, respecto de su padre, y significa lo mismo en los dos lados:
+| Giro | En brazos y piernas | En cadera, columna y cabeza |
+|---|---|---|
+| `forward` | la punta va hacia adelante (en el pie, la punta sube) | se inclina hacia adelante |
+| `side` | se aleja del cuerpo | se inclina a **su** izquierda |
+| `turn` | gira hacia afuera | mira a **su** izquierda |
+| `bend` | dobla como se dobla: el codo adelante, la rodilla atrás | igual que `forward` |
+- Sin lado (`"upper_arm"`) son los dos; `"upper_arm.L"` manda sobre eso. `"reposo"` es como está modelado.
+- `hips` acepta `move` [x, y, z] en metros. **Los pies se quedan en su sitio** y las rodillas se resuelven solas:
+  para agacharse basta `"hips": { "move": [0, 0.05, -0.13], "forward": 22 }`. Subir la cadera no: la pierna no llega.
+- Si una pose mueve `thigh` o `shin` de un lado, esa pierna queda libre en todo el clip (una patada).
+- Entre dos `keys` pasa con suavidad (`"interpolation": "linear"` para que no). Una pausa son dos keys iguales.
+
+## Caminata (`walk`)
+Todo es opcional y sale de las proporciones: `cycle` (fotogramas de los dos pasos, 24), `cycles` (2), `step` (largo
+de un paso en metros; 0.7 de la pierna), `lift` (alza del pie), `bounce`, `sway`, `turn`, `lean`, `armSwing`,
+`armOut` (separación del brazo en grados: súbela si roza una falda ancha), `elbow`, `direction` [x, y],
+`travel: false` (en el lugar, lo usual en un juego). Los brazos modelados en T bajan solos.
+- El pie de apoyo queda fijo, el talón se levanta antes de despegar y la cadera baja lo justo para que las piernas
+  lleguen. Se mide en Blender: `footMinZ`, `footMaxGap` y `footSlide` deben ser 0 (o milésimas si la bota es blanda).
+- Con `cycle` más corto camina más rápido; una carrera (los dos pies en el aire) todavía no se hace.
+
+## Clips y exportación
+Cada clip es una acción con una clave por fotograma, en su pista NLA silenciada: el GLB los lleva **todos**, con su
+nombre, y la piel de las piezas blandas. `active` es el que se ve al reproducir y al renderizar. Revisa siempre
+varios fotogramas de cada clip (`render -Frame 12`): `rig` no detecta una mano que atraviesa la cabeza.

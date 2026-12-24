@@ -1,0 +1,238 @@
+"""
+Prueba de integración de `rig` con Blender sin interfaz: el ejemplo (examples/brizna.json) con su esqueleto y
+los casos que no tiene. Lo que importa se mide en las mallas ya deformadas, no con las cuentas del rig.
+
+    python tests/integration/personaje.py [carpeta_de_trabajo]
+"""
+import json
+import os
+import shutil
+import struct
+from concurrent.futures import ThreadPoolExecutor
+
+from comun import EJEMPLOS, check, cli, fallas, ruta, script, spec, terminar
+
+FIGURA = os.path.join(EJEMPLOS, 'brizna.json')
+ESQUELETO = os.path.join(EJEMPLOS, 'brizna', 'esqueleto.json')
+CLIPS = ['Agacharse', 'Caminar', 'Saludar']
+
+
+def cerca(a, b, tol=0.002):
+    return a is not None and abs(a - b) <= tol
+
+
+MALLAS = '''
+import numpy as np
+s = bpy.context.scene
+arm = bpy.data.objects.get('EsqueletoBrizna')
+def puntos(n):
+    e = bpy.data.objects[n].evaluated_get(bpy.context.evaluated_depsgraph_get())
+    me = e.to_mesh()
+    p = np.array([e.matrix_world @ v.co for v in me.vertices])
+    e.to_mesh_clear()
+    return p
+def usar(n):
+    ad = arm.animation_data
+    ad.action = bpy.data.actions[n]
+    if hasattr(ad, 'action_slot'):
+        ad.action_slot = ad.action.slots[0]
+def reposo():
+    if arm:
+        arm.data.pose_position = 'REST'
+    bpy.context.view_layer.update()
+    r = {o.name: puntos(o.name) for o in bpy.data.objects if o.type == 'MESH'}
+    if arm:
+        arm.data.pose_position = 'POSE'
+    bpy.context.view_layer.update()
+    return r
+def cajas(r):
+    return {n: p.min(0).tolist() + p.max(0).tolist() for n, p in r.items()}
+'''
+
+MEDIR = MALLAS + '''
+quieto = reposo()
+r = {'cajas': cajas(quieto)}
+usar('Caminar')
+suelo, y = [], []
+for f in range(1, 50):
+    s.frame_set(f)
+    suelo.append(float(min(puntos(n)[:, 2].min() for n in ('BotaI', 'BotaD'))))
+    y.append(float(puntos('Cabeza')[:, 1].mean()))
+r['suelo'], r['avance'] = [min(suelo), max(suelo)], y[0] - y[48]
+usar('Agacharse')
+s.frame_set(20)
+r['botas'] = max(float(abs(puntos(n) - quieto[n]).max()) for n in ('BotaI', 'BotaD'))
+r['baja'] = float((quieto['Cabeza'] - puntos('Cabeza'))[:, 2].mean())
+p, q = puntos('PiernaI'), quieto['PiernaI']
+abajo = q[:, 2] < q[:, 2].min() + 0.01
+r['tobillo'] = float(np.linalg.norm(p[abajo].mean(0) - q[abajo].mean(0)))   # el extremo que va dentro de la bota
+usar('Saludar')
+choca, oreja = [], []
+for f in range(1, 49):
+    s.frame_set(f)
+    # cuánto se mete la mano en la cabeza: en los ejes de la cabeza, que es casi un elipsoide
+    m = bpy.data.objects['Cabeza'].evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.inverted()
+    h = np.array([m @ Vector(v) for v in puntos('ManoI')])
+    choca.append(float(((h / [0.22, 0.19, 0.19]) ** 2).sum(1).min()))
+    oreja.append(float(np.linalg.norm(puntos('ManoI')[:, None] - puntos('OrejaI')[None], axis=2).min()))
+r['choca'], r['oreja'] = min(choca), min(oreja)
+s.frame_set(12)
+r['mano'] = puntos('ManoI').mean(0).tolist()
+def al_centro(a, b):
+    return float(np.linalg.norm(a.mean(0) - b.mean(0)))
+r['ojo'] = al_centro(puntos('OjoI'), puntos('Cabeza')) - al_centro(quieto['OjoI'], quieto['Cabeza'])
+result = r
+'''
+
+CONTAR = MALLAS + '''
+b = bpy.data.objects['BrazoI']
+result = {'cajas': cajas(reposo()), 'n': [len(bpy.data.objects), len(bpy.data.actions), len(bpy.data.armatures),
+          len(arm.animation_data.nla_tracks), len(arm.data.bones), len(b.vertex_groups), len(b.modifiers)]}
+'''
+
+# el centro de cada mitad de la pieza con espejo, a mitad de la pose
+PIES = MALLAS + '''
+s.frame_set(10)
+p = puntos('Pies')
+result = [[round(float(c), 5) for c in p[lado].mean(0)] for lado in (p[:, 0] > 0, p[:, 0] <= 0)]
+'''
+
+GLB = '''
+arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
+ad = arm.animation_data
+ad.action = next(a for a in bpy.data.actions if a.name.startswith('Agacharse'))
+if hasattr(ad, 'action_slot'):
+    ad.action_slot = ad.action.slots[0]
+for t in ad.nla_tracks:
+    t.mute = True
+def alto(f):
+    bpy.context.scene.frame_set(int(f), subframe=f % 1)
+    return bpy.data.objects['Cabeza'].matrix_world.translation.z
+a, b = ad.action.frame_range
+result = [alto(a), alto(a + (b - a) * 19 / 41)]          # el fotograma 20 de 1 a 42
+'''
+
+
+def leer(archivo, nombre, codigo):
+    r = cli('exec', '--file', archivo, '--script', script(nombre, codigo))
+    if not r.get('ok'):
+        fallas.append({nombre: r.get('error')})
+    return r.get('result') or {}
+
+
+def corridas(a, b):
+    """Lo más que se movió una pieza entre dos medidas de sus cajas."""
+    return max((abs(x - y) for n in a for x, y in zip(a[n], (b or {}).get(n, [9] * 6))), default=9)
+
+
+def ejemplo():
+    base, con, glb = ruta('brizna.blend'), ruta('brizna_rig.blend'), ruta('brizna.glb')
+    r = cli('build', '--file', base, '--spec', FIGURA)
+    check('el ejemplo se arma sin avisos', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
+    r = cli('rig', '--file', base, '--spec', ESQUELETO, '--save', con)
+    clips = {c['name']: c for c in r.get('clips') or []}
+    check('une todas las piezas y hace los clips', r.get('ok') and sorted(clips) == CLIPS and r['unbound'] == ['Piso']
+          and len(r['bones']) == 19 and not r.get('warnings'), r)
+    camina = clips.get('Caminar', {})
+    check('el pie de apoyo toca el piso y no patina', [camina.get(k) for k in ('footMinZ', 'footMaxGap', 'footSlide')]
+          == [0, 0, 0], camina)
+    if not r.get('ok'):
+        return
+    otra_vez = shutil.copy(con, ruta('repetido.blend'))
+    antes = leer(base, 'antes.py', MALLAS + 'result = cajas(reposo())')
+    with ThreadPoolExecutor(3) as ex:
+        m, g, _ = (ex.submit(*t) for t in ((leer, con, 'medir.py', MEDIR), (reabrir, con, glb),
+                                           (repetir, otra_vez, antes)))
+        m, alturas = m.result(), g.result()
+    check('unir las piezas no las mueve', antes and corridas(antes, m.get('cajas')) < 1e-5, corridas(antes, m.get('cajas')))
+    check('las botas pisan justo el piso en toda la caminata', m.get('suelo') and max(map(abs, m['suelo'])) < 1e-4, m.get('suelo'))
+    check('avanza lo que dice', cerca(m.get('avance'), camina['distance'], 1e-3), [m.get('avance'), camina['distance']])
+    check('al agacharse baja el cuerpo y las botas no se mueven', m.get('botas', 1) < 1e-4 and m.get('baja', 0) > 0.1, m)
+    check('una pierna doblada sigue unida a su bota', m.get('tobillo', 1) < 0.01, m.get('tobillo'))
+    check('al saludar la mano sube y no toca la cabeza ni la oreja', m.get('mano') and m['mano'][2] > 0.8
+          and m.get('choca', 0) > 1 and m.get('oreja', 0) > 0.01, [m.get('mano'), m.get('choca'), m.get('oreja')])
+    check('lo que cuelga de una pieza va con ella', abs(m.get('ojo', 1)) < 1e-4, m.get('ojo'))
+    check('el GLB reabierto se agacha igual', cerca(alturas[0] - alturas[1], m.get('baja', 0)), [alturas, m.get('baja')])
+
+
+def repetir(con, antes):
+    """build y rig otra vez, con el archivo a mitad de un clip: ni duplica ni mueve."""
+    r = cli('build', '--file', con, '--spec', FIGURA, '--save', con)
+    check('repetir build no crea nada ni avisa', r.get('ok') and not r.get('created') and not r.get('warnings'), r)
+    uno = leer(con, 'contar1.py', CONTAR)
+    r = cli('rig', '--file', con, '--spec', ESQUELETO, '--save', con)
+    dos = leer(con, 'contar2.py', CONTAR)
+    corre = [corridas(antes, x.get('cajas')) for x in (uno, dos)]
+    check('repetir build y rig deja cada pieza en su sitio', r.get('ok') and r.get('created') is False and max(corre) < 1e-5,
+          r.get('error') or corre)
+    check('repetir no duplica clips, huesos, grupos ni modificadores', uno.get('n') and uno['n'] == dos.get('n')
+          and uno['n'][1:] == [3, 1, 3, 19, 2, 1], [uno.get('n'), dos.get('n')])
+    r = cli('rig', '--file', con, '--spec', spec('mal.json', {'joints': {'hips': [0, 0, 0.4]}, 'parts': {'Cabza': 'head'}}))
+    check('un spec malo no toca la escena y dice qué falta', not r.get('ok') and r.get('sceneChanged') is False
+          and 'falta «neck»' in r.get('error', '') and 'le faltan puntos' in r.get('error', ''), r)
+
+
+def reabrir(con, glb):
+    exporta = cli('export', '--file', con, '--path', glb)
+    check('exporta GLB', exporta.get('ok'), exporta.get('error'))
+    if not exporta.get('ok'):
+        return [0, 0]
+    with open(glb, 'rb') as f:
+        datos = f.read()
+    j = json.loads(datos[20:20 + struct.unpack('<I', datos[12:16])[0]])
+    nombres = sorted(a['name'] for a in j.get('animations', []))
+    check('el GLB lleva los tres clips y la piel de las piezas blandas', nombres == CLIPS
+          and sum('skin' in n for n in j['nodes']) == 5, [nombres, sum('skin' in n for n in j['nodes'])])
+    otro = ruta('reabierto.blend')
+    r = cli('import', '--file', otro, '--path', glb)
+    check('el GLB se vuelve a importar', r.get('ok'), r.get('error'))
+    return leer(otro, 'reabierto.py', GLB) or [0, 0]
+
+
+def casos():
+    """Lo que el ejemplo no tiene: una pieza con espejo, un cortador, una pieza sin cortes, un personaje
+    sin brazos ni cuello y FBX."""
+    f = ruta('casos.blend')
+    cli('build', '--file', f, '--spec', spec('casos.json', {'objects': [
+        {'name': 'Torso', 'type': 'cube', 'size': [0.2, 0.15, 0.4], 'location': [0, 0, 0.65],
+         'modifiers': [{'type': 'boolean', 'object': 'Corte', 'operation': 'difference'}]},
+        {'name': 'Corte', 'type': 'cube', 'size': 0.08, 'location': [0, -0.075, 0.7], 'cutter': True},
+        {'name': 'Pies', 'type': 'cube', 'size': [0.08, 0.2, 0.06], 'location': [0.08, -0.03, 0.03],
+         'modifiers': [{'type': 'mirror', 'axis': 'X', 'mirrorObject': 'Torso'}]},
+        {'name': 'Palo', 'type': 'cylinder', 'radius': 0.03, 'depth': 0.4, 'location': [0.08, 0, 0.26]}]}))
+    e = {'joints': {'hips': [0, 0, 0.48], 'neck': [0, 0, 0.85], 'top': [0, 0, 1.1], 'hip.L': [0.08, 0, 0.46],
+                    'knee.L': [0.08, -0.005, 0.27], 'ankle.L': [0.08, 0, 0.08], 'toe.L': [0.08, -0.12, 0.02]},
+         'parts': {'Torso': 'chest', 'Pies': 'foot.L', 'Palo': ['thigh.L', 'shin.L']},
+         'clips': [{'name': 'Paso', 'keys': [{'frame': 1}, {'frame': 10, 'pose': {
+             'thigh.L': {'forward': 50}, 'chest': {'turn': 90}}}]}]}
+    r = cli('rig', '--file', f, '--spec', spec('casos_rig.json', e), '--save', f)
+    check('avisa que un cilindro sin cortes no se dobla', r.get('ok') and len(r.get('warnings') or []) == 1
+          and '«Palo»' in r['warnings'][0], r.get('error') or r.get('warnings'))
+    v = leer(f, 'casos.py', PIES + '''
+t = puntos('Torso')
+result = {'pies': result, 'n': len(t), 'hueco': t[abs(t[:, 2] - 0.7) < 0.045].mean(0).tolist()}
+''')
+    izq, der = v.get('pies') or [[0] * 3] * 2
+    check('la mitad espejada va con el otro pie', izq[2] > 0.08 and all(cerca(a, b, 1e-4) for a, b in zip(der, [-0.08, -0.03, 0.03])),
+          v)
+    check('el hueco de un cortador gira con su pieza', v.get('n', 0) > 8 and v['hueco'][0] > 0.03
+          and cerca(v['hueco'][1], 0, 1e-3), v)
+    r = cli('build', '--file', f, '--spec', ruta('casos.json'), '--save', f)
+    w = leer(f, 'casos2.py', PIES)
+    check('tras repetir build el espejo sigue bien', r.get('ok') and w and w == v['pies'], [w, v])
+    r = cli('export', '--file', f, '--path', ruta('casos.fbx'))
+    check('exporta FBX', r.get('ok') and (r.get('bytes') or 0) > 10000, r)
+
+
+def seguro(fn):
+    try:
+        fn()
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        fallas.append({fn.__name__: '%s: %s' % (type(e).__name__, e)})
+
+
+with ThreadPoolExecutor(2) as ex:
+    list(ex.map(seguro, (ejemplo, casos)))
+terminar()

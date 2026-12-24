@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from comun import REPO, check, cli, fallas, png, ruta, script, spec, terminar
+from comun import EJEMPLOS, REPO, check, cli, fallas, png, ruta, script, spec, terminar
 
 sys.path.insert(0, os.path.join(REPO, 'addon', 'blender_steroids'))     # el paquete entero importa bpy
 import puente  # noqa: E402
@@ -192,6 +192,33 @@ def archivos():
           [r, objetos])
 
 
+def esqueleto():
+    """`rig` necesita el modo de edición: tiene que salir del que esté y dejar todo como lo encontró."""
+    contar = ESTADO + '''
+result['rig'] = [len(bpy.data.armatures), len(bpy.data.actions), sorted(o.name for o in bpy.data.objects if o.parent),
+                 bpy.context.view_layer.objects.active.name, bpy.context.view_layer.objects.active.mode]
+'''
+    r = cli('build', '--spec', os.path.join(EJEMPLOS, 'brizna.json'))
+    check('vivo: el ejemplo con esqueleto se arma', r.get('ok'), r.get('error'))
+    ex("bpy.context.view_layer.objects.active = bpy.data.objects['A']\nbpy.ops.ed.undo_push(message='activo')")
+    antes = ex(contar)
+    with open(os.path.join(EJEMPLOS, 'brizna', 'esqueleto.json'), encoding='utf-8') as f:
+        datos = json.load(f)
+    ex(VENTANA + "modo('EDIT')")
+    r = cli('rig', '--spec', spec('vivo_rig.json', datos))
+    hecho = ex(contar)
+    check('vivo: rig desde el modo de edición', r.get('ok') and len(r['clips']) == 3 and hecho['rig'][:2] == [1, 3]
+          and hecho['rig'][3:] == ['A', 'OBJECT'], [r.get('error'), hecho.get('rig')])
+    ex(VENTANA + 'op(bpy.ops.ed.undo)')
+    check('vivo: un Ctrl+Z deshace el esqueleto entero', ex(contar)['rig'][:3] == antes['rig'][:3], [ex(contar)['rig'], antes['rig']])
+    ex(VENTANA + "modo('OBJECT')")
+    antes = ex(contar)
+    datos['clips'][0]['walk']['step'] = 3
+    r = cli('rig', '--spec', spec('vivo_rig_mal.json', datos))
+    check('vivo: un paso imposible se dice sin tocar nada', r.get('sceneChanged') is False
+          and 'demasiado largo' in r.get('error', '') and ex(contar) == antes, r)
+
+
 def sin_deshacer():
     # pedirle a Blender que deshaga con el deshacer global apagado lo cerraba
     ex('bpy.context.preferences.edit.use_global_undo = False')
@@ -215,7 +242,7 @@ with open(ruta('vivo_consola.txt'), 'wb') as consola:
                     break
             except OSError:
                 time.sleep(0.5)
-        for grupo in (conexion, seguridad, vuelta_atras, archivos, sin_deshacer):
+        for grupo in (conexion, seguridad, vuelta_atras, archivos, esqueleto, sin_deshacer):
             try:
                 grupo()
             except Exception as e:

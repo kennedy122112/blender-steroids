@@ -34,6 +34,10 @@ primera vez; repetir `build` no lo corre ni duplica claves). Los otros ejes y an
   `motions` trae `elapsedMs`, `step` y `substeps`.
 
 # Caminar (personajes de piezas, sin huesos)
+Si el personaje tiene rodillas o codos, va a hacer más de un movimiento o se exporta a un juego, usa
+`rig` ([esqueleto.md](esqueleto.md)). `walk` queda para figuras de piernas cortas de una sola pieza o de
+más de dos piernas. No uses los dos sobre el mismo personaje.
+
 `blender-cli walk -Spec caminata.json [-Save x.blend]` arma un ciclo de caminata para un personaje hecho
 de piezas: pivotes en las caderas que balancean cada pierna, el pie que avanza se levanta, el cuerpo
 sube, baja y se mece, la cabeza asiente y, si se piden, los brazos se balancean al revés que las piernas.

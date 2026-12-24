@@ -27,6 +27,8 @@ Uso (toda salida es JSON por stdout):
                                             superpuestas, con guías cada 10 % y medidas (IoU, anchos)
   check [--objects a,b] [--tolerance 0.004] piezas que flotan, enterradas o que se atraviesan
   walk --spec caminata.json [--save x.blend] ciclo de caminata sin huesos (pies planos, rebote medido)
+  rig --spec esqueleto.json [--save x.blend] esqueleto para un personaje de dos piernas: une sus piezas a los
+                                            huesos y hace sus clips (poses y caminata con rodillas)
   render ... --retro [--retro-width 320] [--retro-scale 4]   look de consola de 32 bits
   import --path modelo.glb|fbx|obj|stl|ply|usd [--name n] [--height 0.5] [--location x,y,z] [--save x.blend]
                                             trae un modelo como base: agrupado, escalado y apoyado en el suelo
@@ -304,7 +306,7 @@ def run(cmd, args, a, live_only=False):
     if resp is None:
         not_connected()
     resp['mode'] = 'live'
-    if resp.get('ok') and getattr(a, 'save', None) and cmd in ('build', 'exec', 'fit', 'import', 'walk'):
+    if resp.get('ok') and getattr(a, 'save', None) and cmd in ('build', 'exec', 'fit', 'import', 'walk', 'rig'):
         sv = live('save', {'path': a.save})
         resp['saved'] = sv.get('saved') if sv and sv.get('ok') else sv
     return resp
@@ -669,7 +671,7 @@ def cmd_asset(a):
     return out
 
 
-def cmd_walk(a):
+def cmd_con_spec(a):
     try:
         with open(a.spec, encoding='utf-8-sig') as f:
             spec = json.load(f)
@@ -677,7 +679,7 @@ def cmd_walk(a):
         fail('No existe el spec %s' % os.path.abspath(a.spec))
     except ValueError as e:
         fail('El spec %s no es JSON válido: %s' % (a.spec, e))
-    return run('walk', spec, a)
+    return run(a.cmd, spec, a)
 
 
 def cmd_contour(a):
@@ -938,9 +940,10 @@ def main(argv):
     sp.add_argument('--colorweight', '--color-weight', dest='colorweight', type=float, default=0.3)
     sp.add_argument('--holes', choices=['fill', 'keep'])
     sp.add_argument('--save')
-    sp = p('walk')
-    sp.add_argument('--spec', required=True)
-    sp.add_argument('--save')
+    for n in ('walk', 'rig'):
+        sp = p(n)
+        sp.add_argument('--spec', required=True)
+        sp.add_argument('--save')
     sp = p('contour')
     sp.add_argument('--image', required=True)
     sp.add_argument('--lathe', action='store_true', help='perfil de torno en vez de contornos')
@@ -1000,8 +1003,8 @@ def main(argv):
         res = cmd_fit(a)
     elif a.cmd == 'import':
         res = cmd_import(a)
-    elif a.cmd == 'walk':
-        res = cmd_walk(a)
+    elif a.cmd in ('walk', 'rig'):
+        res = cmd_con_spec(a)
     elif a.cmd == 'asset':
         res = cmd_asset(a)
     else:

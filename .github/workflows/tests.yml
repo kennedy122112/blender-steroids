@@ -85,6 +85,9 @@ jobs:
       - name: Comandos (check, contour, fit, walk, render, scene...) y tipos sin ejemplo
         if: success() || failure()
         run: python tests/integration/comandos.py "$RUNNER_TEMP/comandos"
+      - name: Personaje con esqueleto (rig, poses, caminata, GLB)
+        if: success() || failure()
+        run: python tests/integration/personaje.py "$RUNNER_TEMP/personaje"
       - name: En vivo (Blender con ventana, en una pantalla virtual)
         if: success() || failure()
         env:
