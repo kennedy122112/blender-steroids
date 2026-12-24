@@ -114,10 +114,9 @@ class SinEsperas(ConPuente):
 
     def test_quien_no_lee_la_respuesta_no_frena_a_las_demas(self):
         s = self.conectar()
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         s.setblocking(False)
         self.p.despachar = lambda req: {'ok': True, 'eco': 'x' * req['args']}
-        s.sendall(linea(args=20 << 20))
+        s.sendall(linea(args=20 << 20))         # más de lo que cabe en los búferes del sistema
         for _ in range(50):
             self.paso()
         self.assertEqual(len(self.p.conexiones), 1)             # sigue a medio enviar
