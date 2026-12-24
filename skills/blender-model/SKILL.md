@@ -229,6 +229,7 @@ Lee la que toque **antes** de usarla: cada una tiene sus parámetros, sus trampa
 | Volumen desde una vista de frente y una de costado: cuerpos, partes finas, personajes y figuras de vinilo (`views`, `stroke`, `sheet`) | [references/dos-vistas.md](references/dos-vistas.md) |
 | Ajustar proporciones solas contra la referencia cuando ya están las piezas (`blender-cli fit`) | [references/ajuste-fit.md](references/ajuste-fit.md) |
 | Lo que oscila, rebota, cuelga o sigue a otro (`motion`) y ciclos de caminata (`blender-cli walk`) | [references/movimiento.md](references/movimiento.md) |
+| Personajes de dos piernas con esqueleto: codos y rodillas que se doblan, poses, saludar, agacharse, caminar, clips para un juego (`blender-cli rig`) | [references/esqueleto.md](references/esqueleto.md) |
 | Look low-poly / pixel art de 32 bits | [references/retro.md](references/retro.md) |
 | Importar modelos, HDRI y texturas de Poly Haven, materiales con mapas | [references/recursos.md](references/recursos.md) |
 
@@ -245,7 +246,7 @@ Lee la que toque **antes** de usarla: cada una tiene sus parámetros, sus trampa
 - Escenas de más de ~40 objetos: varios `build` por colección.
 
 ## Lo que `build` no cubre
-Para edición de malla avanzada, nodos de geometría, partículas, rigs, físicas o cualquier otra cosa
+Para edición de malla avanzada, nodos de geometría, partículas, esqueletos que no sean de dos piernas, físicas o cualquier otra cosa
 de `bpy`, escribe un script y ejecútalo con `blender-cli exec -Script script.py` (en vivo, o con
 `-File` y `-Save`). El script tiene `bpy`, `bmesh`, `math`, `Vector` y `ops` (funciones de
 blender-steroids, p. ej. `ops.frame_camera(cam, ["A"], "front")`); lo que dejes en la variable

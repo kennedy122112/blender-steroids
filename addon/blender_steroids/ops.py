@@ -1977,6 +1977,16 @@ def _op_build_pedido(spec):
 
 
 def _construir(spec, warnings):
+    from . import rig
+    with rig.en_reposo():                            # un personaje con esqueleto se arregla en reposo, no en pose
+        res = _armar(spec, warnings)
+    rig.despues_de_build(warnings)
+    if warnings:
+        res['warnings'] = warnings
+    return res
+
+
+def _armar(spec, warnings):
     from . import contours
     cambios = {'created': [], 'updated': [], 'removed': [], 'replaced': []}
     base_dir = spec.get('_baseDir')
@@ -2011,8 +2021,6 @@ def _construir(spec, warnings):
     for k in ('removed', 'replaced'):
         if cambios[k]:
             res[k] = cambios[k]
-    if warnings:
-        res['warnings'] = warnings
     res['camera'] = _scene().camera.name if _scene().camera else None
     return res
 
@@ -3193,6 +3201,11 @@ def op_contour(args):
     return res
 
 
+def _op_rig(args):
+    from . import rig                                # rig usa este módulo: se carga recién aquí
+    return rig.op_rig(args)
+
+
 OPS = {
     'ping': lambda a: {'pong': True},
     'info': op_info,
@@ -3210,6 +3223,7 @@ OPS = {
     'fit': op_fit,
     'import': op_import,
     'walk': op_walk,
+    'rig': _op_rig,
 }
 
 
