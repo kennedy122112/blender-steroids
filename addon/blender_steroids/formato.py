@@ -1,5 +1,5 @@
-"""Lo que se lee de un spec sin tocar Blender: colores, vectores, rutas de imágenes, las claves que se
-usan (para avisar de un error de tipeo) y la hoja de vistas que heredan las piezas. Se prueba con
+"""Lo que se lee de un spec sin tocar Blender: colores, vectores, rutas de imágenes, los
+parámetros de forma y la hoja de vistas que heredan las piezas. Se prueba con
 tests/test_formato.py."""
 import json
 import os
@@ -67,43 +67,11 @@ GEOM_KEYS = ('type', 'size', 'radius', 'radius2', 'depth', 'segments', 'rings', 
              'fingers', 'scallop', 'bend', 'bones', 'image', 'holes', 'width', 'height', 'tolerance', 'method',
              'plane', 'side', 'profileRings', 'output', 'range', 'color', 'colorTolerance', 'front', 'top',
              'thin', 'view', 'pick', 'inView', 'blobs', 'near', 'exclude', 'excludeTolerance', 'paint',
-             'pickFront', 'pickSide', 'paintRefine')
+             'pickFront', 'pickSide', 'paintRefine', 'steps', 'up')
 
 PRIMITIVES = {'cube', 'plane', 'grid', 'uv_sphere', 'sphere', 'ico_sphere', 'cylinder', 'cone',
               'torus', 'circle', 'monkey', 'mesh', 'tube', 'lathe', 'superellipsoid', 'blobby', 'decal', 'membrane',
               'outline', 'views', 'stroke'}
-
-
-# los módulos que leen el spec: de su código salen las claves que se usan
-_LEEN_SPEC = ('ops.py', 'formato.py')
-_CLAVES = set()
-
-
-def claves_conocidas():
-    """Las claves que el código lee de un spec (`x.get('clave')`, `x['clave']`), sacadas de los módulos
-    que lo leen: así no hay una lista que mantener aparte. Una clave que no está es casi siempre un error
-    de tipeo que se ignoraría en silencio."""
-    import re
-    if not _CLAVES:
-        for nombre in _LEEN_SPEC:
-            with open(os.path.join(os.path.dirname(__file__), nombre), encoding='utf-8') as f:
-                src = f.read()
-            _CLAVES.update(re.findall(r"\.get\('([A-Za-z][A-Za-z0-9_]*)'", src))
-            _CLAVES.update(re.findall(r"\['([A-Za-z][A-Za-z0-9_]*)'\]", src))
-        _CLAVES.update(GEOM_KEYS)
-    return _CLAVES
-
-
-def claves_raras(d, donde, warnings):
-    """Avisa de las claves de `d` que el código no lee, con la más parecida que sí lee."""
-    import difflib
-    conocidas = claves_conocidas()
-    for k in d:
-        if k.startswith('_') or k in conocidas:
-            continue
-        cerca = difflib.get_close_matches(k, conocidas, 1, 0.75)
-        warnings.append('%s: «%s» no es una clave que se use%s; se ignora'
-                        % (donde, k, ' (¿%s?)' % cerca[0] if cerca else ''))
 
 
 # lo que una pieza toma de la hoja de vistas si no lo dice ella: todas las piezas de una misma hoja

@@ -1,9 +1,8 @@
 """
 Pruebas de lo que se lee de un spec (addon/blender_steroids/formato.py), sin Blender: colores,
-vectores, rutas, el aviso de claves mal escritas y la hoja de vistas.
+vectores, rutas y la hoja de vistas.
 Ejecutar: python -m unittest discover -s tests
 """
-import json
 import os
 import sys
 import tempfile
@@ -51,51 +50,6 @@ class Rutas(unittest.TestCase):
                 F.ruta('lado.png', d)
 
 
-class Claves(unittest.TestCase):
-    def avisos(self, d):
-        w = []
-        F.claves_raras(d, '«Caja»', w)
-        return w
-
-    def test_las_que_se_usan_no_avisan(self):
-        self.assertEqual(self.avisos({'name': 'Caja', 'type': 'cube', 'size': 1, 'material': 'X',
-                                      'sheet': {}, 'excludeTolerance': 0.1}), [])
-
-    def test_un_tipeo_sugiere_la_correcta(self):
-        w = self.avisos({'sise': 1, 'excludeTolerence': 0.1})
-        self.assertEqual(len(w), 2)
-        self.assertIn('¿size?', w[0])
-        self.assertIn('¿excludeTolerance?', w[1])
-        self.assertIn('«Caja»', w[0])
-
-    def test_sin_parecida_no_inventa(self):
-        w = self.avisos({'zzzqqq': 1})
-        self.assertEqual(len(w), 1)
-        self.assertNotIn('¿', w[0])
-
-    def test_las_privadas_no_cuentan(self):
-        self.assertEqual(self.avisos({'_nota': 'para mí'}), [])
-
-    def test_salen_de_los_dos_modulos(self):
-        conocidas = F.claves_conocidas()
-        self.assertIn('lookAt', conocidas)          # se lee en ops.py
-        self.assertIn('inView', conocidas)          # se lee en formato.py (y está en GEOM_KEYS)
-
-    def test_los_ejemplos_no_avisan(self):
-        # todo lo que traen los ejemplos se usa: un aviso aquí es una clave que el detector no ve
-        carpeta = os.path.join(os.path.dirname(__file__), '..', 'examples')
-        for nombre in sorted(os.listdir(carpeta)):
-            if not nombre.endswith('.json'):
-                continue
-            with open(os.path.join(carpeta, nombre), encoding='utf-8') as f:
-                spec = json.load(f)
-            w = []
-            F.claves_raras({k: v for k, v in spec.items() if k != 'objects'}, 'spec', w)
-            for o in spec.get('objects', []):
-                F.claves_raras(o, '«%s»' % o.get('name'), w)
-            self.assertEqual(w, [], nombre)
-
-
 class Hoja(unittest.TestCase):
     HOJA = {'front': 'f.png', 'side': 's.png', 'height': 0.12, 'thin': 12, 'exclude': ['#3a3f4a']}
 
@@ -140,6 +94,7 @@ class Firma(unittest.TestCase):
         b = F.geom_sig({'type': 'cube', 'size': 1, 'material': 'Y', 'location': [1, 2, 3]})
         self.assertEqual(a, b)
         self.assertNotEqual(a, F.geom_sig({'type': 'cube', 'size': 2}))
+        self.assertNotEqual(F.geom_sig({'type': 'tube', 'steps': 8}), F.geom_sig({'type': 'tube', 'steps': 24}))
 
 
 if __name__ == '__main__':

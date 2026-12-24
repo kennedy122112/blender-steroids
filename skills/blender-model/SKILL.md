@@ -132,8 +132,13 @@ Todo es opcional salvo `name` en cada objeto. Ejemplo completo: `examples/mesa-c
 | `camera` | `lens` (mm), `ortho` + `orthoScale`, `focus` (objeto o distancia) + `fstop`, `active` (por defecto sí) |
 | `empty` | `display` (plain_axes, arrows, cube…), `size` |
 
-Una clave que el código no usa (un error de tipeo como `excludeTolerence`) da un aviso con la más
-parecida («¿excludeTolerance?»): no la ignores, corrígela.
+Antes de tocar la escena, `build` revisa el spec entero:
+- **Errores** (un objeto que no existe en `parent` o `attach`, un `motion` sin `frequency`, una imagen que
+  falta): los devuelve todos juntos y no cambia nada. Corrígelos y repite.
+- **Avisos** (`warnings`): una clave que no se usa en esa sección o en ese tipo (`roughnes` en un material,
+  `radius` en un cubo), con la más parecida si la hay («¿roughness?»). No los ignores: ese valor no se aplicó.
+Si falla algo que solo se sabe al construir, con Blender abierto la escena vuelve a como estaba
+(`sceneChanged: false`); si no se pudo (`sceneChanged: true`), quedó a medias: díselo al usuario y sigue `hint`.
 
 Comunes a todos: `location` [m], `rotation` [grados XYZ], `scale`, `dimensions` (fuerza el tamaño final),
 `origin: "bottom"` (el origen en la base: así `location` z=0 lo apoya en el piso), `material` o

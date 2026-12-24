@@ -291,6 +291,34 @@ avisos = ' | '.join(r.get('warnings') or [])
 check('una clave mal escrita avisa con la correcta', r.get('ok') and '¿size?' in avisos and '¿material?' in avisos
       and '¿animation?' in avisos, avisos)
 
+with open(ruta('tipeos.json'), 'w', encoding='utf-8') as f:
+    json.dump({'scene': {'resolucion': [64, 64]}, 'materials': [{'name': 'Rojo', 'roughnes': 0.1}],
+               'objects': [{'name': 'Caja', 'type': 'cube', 'radius': 3, 'material': 'Rojo'},
+                           {'name': 'Tapa', 'type': 'cube', 'size': 0.2, 'attach': {'to': 'Caja', 'side': 'top', 'ofset': 1}}],
+               'animation': [{'object': 'Caja', 'property': 'rotation',
+                              'motion': {'kind': 'oscillate', 'frequency': 1, 'amplitude': 5, 'fase': 9}}]}, f)
+r = cli('build', '--file', ruta('tipeos.blend'), '--spec', ruta('tipeos.json'))
+avisos = r.get('warnings') or []
+check('avisa en cada sección: escena, material, tipo, attach y motion', r.get('ok') and len(avisos) == 5
+      and all(any(k in a for a in avisos) for k in ('¿resolution?', '¿roughness?', '«radius»', '¿offset?', '«fase»')),
+      r.get('error') or avisos)
+with open(ruta('mitad.py'), 'w', encoding='utf-8') as f:
+    f.write("""
+antes = [o.name for o in bpy.data.objects]
+try:
+    ops.op_build({'removeDefaults': True, 'materials': [{'name': 'Nuevo'}], 'objects': [
+        {'name': 'A', 'type': 'cube', 'parent': 'Nadie'}, {'name': 'B', 'type': 'cube'}],
+        'animation': [{'object': 'B', 'motion': {'kind': 'oscillate', 'amplitude': 1}}]})
+    error = ''
+except Exception as e:
+    error = str(e)
+result = {'error': error, 'igual': antes == [o.name for o in bpy.data.objects] and 'Nuevo' not in bpy.data.materials}
+""")
+r = cli('exec', '--file', ruta('mitad.blend'), '--script', ruta('mitad.py'))
+res = r.get('result') or {}
+check('un spec con errores los dice todos y no toca la escena', res.get('igual') and '2 errores' in res.get('error', '')
+      and '«A»' in res['error'] and 'necesita frequency' in res['error'], r.get('error') or res)
+
 # 10. figura de vinilo (Menta): patas cortas bajo un cuerpo redondo, partes elegidas por posición (near),
 #     un brazo casi horizontal que toma su profundidad de la otra vista y un pompón detectado como bola
 MENTA = """
