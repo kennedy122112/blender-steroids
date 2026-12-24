@@ -15,7 +15,7 @@ def _go():
     try:
         server.start()
     except OSError as e:
-        print('blender-steroids: no se pudo abrir el puerto %d (%s)' % (server.PORT, e))
+        print('blender-steroids: no se pudo abrir el puente en el puerto %d (%s)' % (server.PORT, e))
     return None
 
 

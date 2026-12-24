@@ -9,9 +9,13 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
 
 from comun import REPO, check, cli, fallas, png, ruta, script, spec, terminar
+
+sys.path.insert(0, os.path.join(REPO, 'addon', 'blender_steroids'))     # el paquete entero importa bpy
+import puente  # noqa: E402
 
 
 def puerto_libre():
@@ -58,6 +62,12 @@ def build(datos):
     return cli('build', '--spec', spec('vivo_spec.json', datos))
 
 
+def pedido(clave=True, **campos):
+    if clave:
+        campos['clave'] = puente.leer_clave(PUERTO) if clave is True else clave
+    return json.dumps(campos, ensure_ascii=False).encode('utf-8') + b'\n'
+
+
 def crudo(texto):
     """Manda bytes cualquiera al puerto; devuelve lo que responda."""
     with socket.create_connection(('127.0.0.1', PUERTO), timeout=5) as s:
@@ -85,12 +95,58 @@ def conexion():
     check('vivo: build crea', r.get('ok') and r.get('mode') == 'live' and r['created'] == ['A', 'B', 'C'], r)
     crudo(b'GET / HTTP/1.1\r\n\r\n')
     crudo(b'[1, 2]\n')
-    r = json.loads(crudo(b'{"cmd": "nada"}\n') or b'{}')
+    r = json.loads(crudo(pedido(cmd='nada')) or b'{}')
     check('vivo: un comando desconocido da error', r.get('ok') is False and 'nada' in r.get('error', ''), r)
     # un pedido de varios cientos de KB, con acentos: llega en muchos pedazos
-    r = json.loads(crudo(json.dumps({'cmd': 'exec', 'args': {'code': 'result = len("%s")' % ('ñandú ' * 60000)}},
-                                    ensure_ascii=False).encode('utf-8') + b'\n') or b'{}')
+    r = json.loads(crudo(pedido(cmd='exec', args={'code': 'result = len("%s")' % ('ñandú ' * 60000)})) or b'{}')
     check('vivo: basura en el puerto y un pedido grande no lo cuelgan', r.get('result') == 360000, r.get('error'))
+
+
+def seguridad():
+    codigo = {'code': "bpy.data.objects['A'].name = 'Intruso'"}
+    for nombre, clave in (('sin clave', False), ('con otra clave', 'x' * 43)):
+        r = json.loads(crudo(pedido(clave, cmd='exec', args=codigo)) or b'{}')
+        check('vivo: %s no se ejecuta nada' % nombre, r.get('ok') is False and r.get('auth') is False
+              and 'A' in ex(ESTADO)['objetos'], r)
+    r = json.loads(crudo(pedido(False, cmd='ping')) or b'{}')
+    check('vivo: sin clave no responde ni ping', not r.get('pong') and 'blender' not in r, r)
+    # conexiones que no mandan nada: antes congelaban Blender 15 s cada una
+    mudas = [socket.create_connection(('127.0.0.1', PUERTO), timeout=5) for _ in range(5)]
+    mudas[0].sendall(b'{"cmd": ')
+    t = time.time()
+    r = json.loads(crudo(pedido(cmd='ping')) or b'{}')
+    t = time.time() - t
+    check('vivo: las conexiones mudas no congelan Blender', r.get('pong') and t < 5, [r, round(t, 2)])
+    for s in mudas:
+        s.close()
+    # la clave guardada no es la de este Blender: el comando lo explica
+    buena = puente.leer_clave(PUERTO)
+    puente.guardar_clave(PUERTO, 'otra')
+    try:
+        st, doc, r = cli('status'), cli('doctor'), cli('info')
+    finally:
+        puente.guardar_clave(PUERTO, buena)
+    check('vivo: con la clave equivocada, status, doctor e info dicen qué hacer', st.get('bridge') is False
+          and st.get('bridgeError') and 'vuelve a abrir Blender' in r.get('hint', '')
+          and any(c['check'] == 'puente' and not c['ok'] and 'clave' in c['detail'] for c in doc['checks']), [st, r])
+    check('vivo: detener y activar el puente cambia la clave', reinicio(buena), puente.leer_clave(PUERTO) == buena)
+
+
+def reinicio(vieja):
+    """Como el botón del panel; en un timer, porque cerrar el puente corta el pedido que lo pide."""
+    ex('''
+def otra_vez():
+    from blender_steroids import server
+    server.stop()
+    server.start()
+bpy.app.timers.register(otra_vez, first_interval=0.3)
+''')
+    limite = time.time() + 15
+    while time.time() < limite:
+        if puente.leer_clave(PUERTO) not in (None, vieja) and cli('info').get('ok'):
+            return json.loads(crudo(pedido(vieja, cmd='ping')) or b'{}').get('auth') is False
+        time.sleep(0.3)
+    return False
 
 
 def vuelta_atras():
@@ -155,11 +211,11 @@ with open(ruta('vivo_consola.txt'), 'wb') as consola:
         limite = time.time() + 90
         while time.time() < limite and blender.poll() is None:
             try:
-                if crudo(b'{"cmd": "ping"}\n'):
+                if crudo(pedido(cmd='ping')):
                     break
             except OSError:
                 time.sleep(0.5)
-        for grupo in (conexion, vuelta_atras, archivos, sin_deshacer):
+        for grupo in (conexion, seguridad, vuelta_atras, archivos, sin_deshacer):
             try:
                 grupo()
             except Exception as e:
@@ -171,6 +227,8 @@ with open(ruta('vivo_consola.txt'), 'wb') as consola:
             blender.wait(20)
         except subprocess.TimeoutExpired:
             blender.kill()
+        # se cerró a la fuerza: la clave de este puerto de prueba se quedó guardada
+        puente.borrar_clave(PUERTO, puente.leer_clave(PUERTO))
 if fallas:
     with open(ruta('vivo_consola.txt'), encoding='utf-8', errors='replace') as f:
         fallas.append({'consola de Blender': f.read()[-1500:]})

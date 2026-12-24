@@ -1,7 +1,7 @@
 # blender-steroids
 
 <p align="center">
-  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.22.1-0a7bbb?style=for-the-badge">
+  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.23.0-0a7bbb?style=for-the-badge">
   <a href="https://github.com/kennedy122112/blender-steroids/actions/workflows/tests.yml"><img alt="Pruebas" src="https://img.shields.io/github/actions/workflow/status/kennedy122112/blender-steroids/tests.yml?branch=main&label=pruebas&style=for-the-badge"></a>
   <img alt="Skills" src="https://img.shields.io/badge/skills-4-5fa500?style=for-the-badge">
   <img alt="Blender" src="https://img.shields.io/badge/Blender-4.2%20%C2%B7%205.x-e87d0d?style=for-the-badge&logo=blender&logoColor=white">
@@ -126,6 +126,9 @@ blender-steroids habla con Blender en tu PC por un puerto local (solo acepta con
 **¿Se conecta a internet?**
 Solo si usas `asset` (búsqueda y descarga en Poly Haven). Todo lo demás es local.
 
+**¿Puede otro programa usar la conexión con mi Blender?**
+Hace falta una clave. El add-on crea una nueva cada vez que abre el puente y la guarda en tu carpeta personal (`~/.config/blender-steroids/`), donde solo la lee tu cuenta. Sin ella Blender no ejecuta nada, y el puerto solo acepta conexiones de esta PC. No protege de un programa que ya corra con tu cuenta y pueda leer tus archivos.
+
 **¿Funciona en Mac o Linux?**
 Sí: el add-on y el puente son Python y hay instalador para los dos (`install.sh`). Busca Blender en `/Applications` (o `~/Applications`) en macOS, y en el paquete, snap, `/opt` o la carpeta descomprimida en tu carpeta personal en Linux. Todavía no se ha probado en un equipo real: si algo falla, abre un *issue*.
 
@@ -146,6 +149,7 @@ Está pensado para modelado por piezas (hard-surface, mobiliario, producto, maqu
 | Algo no funciona y no sabes qué | Pídele al agente que ejecute `doctor`: revisa todo y dice cómo arreglarlo. |
 | El agente dice que **no hay Blender con el puente** y sí está abierto | Ese Blender se abrió antes de instalar el add-on: ciérralo y ábrelo, o actívalo en *Preferencias > Complementos > blender-steroids*. |
 | Tengo dos Blender abiertos | Solo uno tiene el puente (el primero). Mira el panel *Steroids* en la barra lateral (N) de la Vista 3D. |
+| «Falta la clave del puente, o no es la de este Blender» | Cierra y vuelve a abrir Blender: crea una clave nueva. Blender y el agente tienen que correr con la misma cuenta de usuario. |
 | El puerto 9777 lo usa otro programa | Define la variable `BLENDER_STEROIDS_PORT` con otro número y reabre Blender. |
 | El agente **no conoce las skills** | Repite el paso 3 y abre una sesión nueva. |
 | Blender no responde | Está renderizando o espera una respuesta en un diálogo: ciérralo. |
@@ -216,11 +220,11 @@ El formato del spec está en [`skills/blender-model/SKILL.md`](skills/blender-mo
 
 | Ruta | Contenido |
 |---|---|
-| `addon/blender_steroids/` | El add-on: `server.py` (puerto local), `ops.py` (todas las operaciones con `bpy`), `contours.py` (contornos, Fourier y polígonos, torno, dos vistas y trazos; solo NumPy), `formato.py` (lo que se lee del spec: colores, rutas, hoja de vistas), `validar.py` (revisa el spec entero antes de tocar la escena), `mascaras.py` (siluetas e IoU para comparar; solo NumPy), `vistas.py` (emparejar las partes finas de las dos vistas; solo NumPy), `dynamics.py` (oscilar, resorte, péndulo y seguir, con RK4; sin dependencias). Todo menos `server.py` y `ops.py` se prueba sin Blender |
+| `addon/blender_steroids/` | El add-on: `server.py` y `puente.py` (puerto local; la clave y el envío sin esperas van en `puente.py`, que no necesita Blender), `ops.py` (todas las operaciones con `bpy`), `contours.py` (contornos, Fourier y polígonos, torno, dos vistas y trazos; solo NumPy), `formato.py` (lo que se lee del spec: colores, rutas, hoja de vistas), `validar.py` (revisa el spec entero antes de tocar la escena), `mascaras.py` (siluetas e IoU para comparar; solo NumPy), `vistas.py` (emparejar las partes finas de las dos vistas; solo NumPy), `dynamics.py` (oscilar, resorte, péndulo y seguir, con RK4; sin dependencias). Todo menos `server.py` y `ops.py` se prueba sin Blender |
 | `tests/integration/smoke.py` | Prueba con Blender de verdad: ejemplos, curvas horneadas, GLB reabierto, período del péndulo, idempotencia, objetos ajenos, reemplazo malla/curva y archivo intacto ante un error |
 | `tests/integration/comandos.py` | Con Blender: `check`, `contour`, `fit`, `walk`, `render`, `scene`, `info` y `save` sobre escenas de medidas conocidas, y los tipos de objeto sin ejemplo. `comandos.py carpeta renders,ajuste` corre solo esos grupos |
-| `tests/integration/vivo.py` | Abre su propio Blender con ventana (otro puerto, configuración de fábrica) y prueba la conexión en vivo y la vuelta atrás de un build que falla |
-| `.github/workflows/tests.yml` | CI: pruebas unitarias (Python 3.10 y 3.12) y Blender 4.2 sin interfaz con la prueba de integración, en cada PR |
+| `tests/integration/vivo.py` | Abre su propio Blender con ventana (otro puerto, configuración de fábrica) y prueba la conexión en vivo, su clave y la vuelta atrás de un build que falla |
+| `.github/workflows/tests.yml` | CI: pruebas unitarias (Python 3.10 y 3.12) y Blender 4.2 y 5.2 con las tres pruebas de integración, en cada PR |
 | `tests/` | Pruebas sin Blender de los módulos y de los ejemplos: `python -m unittest discover -s tests` (NumPy; también con el Python de Blender) |
 | `tests/estilo_json.py` | El formato de los specs de `examples/`: `python tests/estilo_json.py examples/*.json` lo aplica (solo cambia espacios y saltos de línea) |
 | `addon/headless.py`, `addon/startup.py` | Modo sin interfaz y arranque del puente en `launch` |
@@ -230,7 +234,7 @@ El formato del spec está en [`skills/blender-model/SKILL.md`](skills/blender-mo
 
 ### Notas de la API de Blender aprendidas (5.2)
 
-- `bpy` solo es seguro en el hilo principal: el servidor atiende el socket desde un `bpy.app.timers` persistente (sobrevive a abrir otro archivo).
+- `bpy` solo es seguro en el hilo principal: el servidor atiende el socket desde un `bpy.app.timers` persistente (sobrevive a abrir otro archivo), sin esperar nunca a un cliente: lo que espere ahí congela la ventana.
 - Un objeto recién creado tiene `matrix_world` vacía hasta `view_layer.update()`: sin eso, emparentarlo le borra la posición.
 - `Action.fcurves` ya no existe (acciones por capas y ranuras): las curvas se leen con `bpy_extras.anim_utils.action_get_channelbag_for_slot`.
 - `Material.use_nodes` está deprecado (los materiales nuevos ya traen nodos); en el Principled BSDF los nombres son `Emission Color`, `Transmission Weight`, `Coat Weight`.

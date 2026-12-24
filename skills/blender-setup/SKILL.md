@@ -69,6 +69,10 @@ versión, unidades de red caídas y la carpeta temporal. Cada revisión trae `ok
   `setup`), o lo detuvo el usuario en el panel «Steroids». Que lo active ahí, o reabrirlo.
 - **Dos Blender abiertos**: solo el primero que arrancó tiene el puerto; el otro avisa en su consola.
   `info` dice en qué archivo estás trabajando: confírmalo antes de escribir.
+- **«Falta la clave del puente, o no es la de este Blender»** (`bridgeError` en `status`): cada Blender
+  crea una clave al abrir el puente y blender-cli la lee de la carpeta personal del usuario. Pide que
+  cierre y abra Blender; si sigue, Blender y el agente corren con cuentas distintas. No copies ni
+  muestres la clave.
 - **El puerto 9777 está ocupado por otro programa**: define `BLENDER_STEROIDS_PORT` (mismo valor
   para Blender y para blender-cli) y reabre Blender.
 - **Blender no responde**: puede estar renderizando o con un diálogo abierto; espera o pídele que lo cierre.
