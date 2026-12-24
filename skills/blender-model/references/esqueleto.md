@@ -66,5 +66,17 @@ de un paso en metros; 0.7 de la pierna), `lift` (alza del pie), `bounce`, `sway`
 
 ## Clips y exportación
 Cada clip es una acción con una clave por fotograma, en su pista NLA silenciada: el GLB los lleva **todos**, con su
-nombre, y la piel de las piezas blandas. `active` es el que se ve al reproducir y al renderizar. Revisa siempre
-varios fotogramas de cada clip (`render -Frame 12`): `rig` no detecta una mano que atraviesa la cabeza.
+nombre, y la piel de las piezas blandas. `active` es el que se ve al reproducir y al renderizar.
+
+## Piezas que se atraviesan
+Cada clip de la respuesta trae `collisions`: los puntos que en reposo están fuera de otra pieza y al moverse quedan
+dentro, con `frames`, el peor (`worst`) y cuánto se mete (`depth`, en metros).
+- `joined: false`: dos piezas que no se tocaban (una mano en la cabeza). Sale también en `warnings`: **corrige la
+  pose** y repite `rig` hasta que no quede ninguno, salvo que sea a propósito.
+- `joined: true`: ya estaban unidas (la pierna bajo la túnica al agacharse, el brazo y el torso). Suele quedar tapado:
+  mira el fotograma `worst` antes de cambiar nada.
+- Las piezas abiertas o planas (una lámina, un calco) no tienen interior: nada puede meterse en ellas. Un choque
+  de menos del 0.6 % del alto de la figura no cuenta.
+- Si mueves algo a mano o la escena se anima sin `rig`: `blender-cli check -Animation [-Frames 1-48] [-Objects Mano]`.
+
+Mira igual algún fotograma de cada clip (`render -Frame 12`): que nada se atraviese no quiere decir que la pose se vea bien.

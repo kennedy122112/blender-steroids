@@ -1,7 +1,7 @@
 # blender-steroids
 
 <p align="center">
-  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.24.0-0a7bbb?style=for-the-badge">
+  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.25.0-0a7bbb?style=for-the-badge">
   <a href="https://github.com/kennedy122112/blender-steroids/actions/workflows/tests.yml"><img alt="Pruebas" src="https://img.shields.io/github/actions/workflow/status/kennedy122112/blender-steroids/tests.yml?branch=main&label=pruebas&style=for-the-badge"></a>
   <img alt="Skills" src="https://img.shields.io/badge/skills-4-5fa500?style=for-the-badge">
   <img alt="Blender" src="https://img.shields.io/badge/Blender-4.2%20%C2%B7%205.x-e87d0d?style=for-the-badge&logo=blender&logoColor=white">
@@ -206,6 +206,7 @@ Windows: `bin\blender-cli.cmd <comando>` (no pasa por PowerShell; `bin/blender-c
 | `export -Path m.glb [-Objects a,b]` | GLB, glTF, FBX, OBJ, STL, PLY, USD |
 | `compare -Reference ref.png -Path c.png [-FitView] [-Holes keep] [-Ortho]` | Render alineado a la figura de la referencia, siluetas superpuestas, guías cada 10 % y medidas (IoU, anchos y alturas por guía); `-FitView` busca el ángulo de cámara; `-Holes keep` respeta los agujeros reales; `-Ortho` sin perspectiva, para vistas dibujadas |
 | `check [-Objects a,b]` | Piezas que flotan, enterradas dentro de otras o que se atraviesan |
+| `check -Animation [-Frames 1-48]` | Piezas que se atraviesan al moverse: cuáles, en qué fotogramas y cuánto. `rig` lo hace solo en cada clip |
 | `contour -Image s.png [-Lathe] [-Strokes] [-Color "#rrggbb"] [-Preview v.png]` | Analiza una silueta sin construir: regiones, huecos, método (Fourier o polígono) y error de cada contorno, o el perfil de torno con sus franjas de color, o (`-Strokes`) el cuerpo y las partes finas como trazos; `-Color` toma solo lo de ese color; dibuja lo que entendió |
 | `walk -Spec caminata.json` | Ciclo de caminata sin huesos: pies planos y rebote medido en cada fotograma |
 | `rig -Spec esqueleto.json [-Save x.blend]` | Esqueleto para un personaje de dos piernas: une sus piezas a los huesos (rígidas o que se doblan) y hace sus clips de poses y caminata, con el piso y el patinaje de los pies medidos |
@@ -222,7 +223,7 @@ El formato del spec está en [`skills/blender-model/SKILL.md`](skills/blender-mo
 
 | Ruta | Contenido |
 |---|---|
-| `addon/blender_steroids/` | El add-on: `server.py` y `puente.py` (puerto local; la clave y el envío sin esperas van en `puente.py`, que no necesita Blender), `ops.py` (todas las operaciones con `bpy`), `contours.py` (contornos, Fourier y polígonos, torno, dos vistas y trazos; solo NumPy), `formato.py` (lo que se lee del spec: colores, rutas, hoja de vistas), `validar.py` (revisa el spec entero antes de tocar la escena), `mascaras.py` (siluetas e IoU para comparar; solo NumPy), `vistas.py` (emparejar las partes finas de las dos vistas; solo NumPy), `dynamics.py` (oscilar, resorte, péndulo y seguir, con RK4; sin dependencias), `esqueleto.py` (huesos, pesos, poses, piernas y caminata; solo NumPy) y `rig.py` (lo lleva a Blender). Todo menos `server.py`, `ops.py` y `rig.py` se prueba sin Blender |
+| `addon/blender_steroids/` | El add-on: `server.py` y `puente.py` (puerto local; la clave y el envío sin esperas van en `puente.py`, que no necesita Blender), `ops.py` (todas las operaciones con `bpy`), `contours.py` (contornos, Fourier y polígonos, torno, dos vistas y trazos; solo NumPy), `formato.py` (lo que se lee del spec: colores, rutas, hoja de vistas), `validar.py` (revisa el spec entero antes de tocar la escena), `mascaras.py` (siluetas e IoU para comparar; solo NumPy), `vistas.py` (emparejar las partes finas de las dos vistas; solo NumPy), `dynamics.py` (oscilar, resorte, péndulo y seguir, con RK4; sin dependencias), `esqueleto.py` (huesos, pesos, poses, piernas y caminata; solo NumPy), `rig.py` (lo lleva a Blender) y `choques.py` (piezas que se atraviesan al animar). Todo menos `server.py`, `ops.py`, `rig.py` y la parte de `choques.py` que lee mallas se prueba sin Blender |
 | `tests/integration/smoke.py` | Prueba con Blender de verdad: ejemplos, curvas horneadas, GLB reabierto, período del péndulo, idempotencia, objetos ajenos, reemplazo malla/curva y archivo intacto ante un error |
 | `tests/integration/comandos.py` | Con Blender: `check`, `contour`, `fit`, `walk`, `render`, `scene`, `info` y `save` sobre escenas de medidas conocidas, y los tipos de objeto sin ejemplo. `comandos.py carpeta renders,ajuste` corre solo esos grupos |
 | `tests/integration/personaje.py` | Con Blender: `rig` sobre el ejemplo y casos sueltos (espejo, cortador, sin brazos), medido en las mallas ya deformadas; repetir sin duplicar y GLB reabierto con sus clips |

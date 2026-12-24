@@ -8,11 +8,8 @@ medidas conocidas y va en su propio Blender, varios a la vez.
 import glob
 import math
 import os
-import sys
-import time
-from concurrent.futures import ThreadPoolExecutor
 
-from comun import EJEMPLOS, check, cli, fallas, png, ruta, script, spec, terminar
+from comun import EJEMPLOS, check, cli, correr, png, ruta, script, spec
 
 
 def cerca(a, b, tol=0.002):
@@ -189,6 +186,32 @@ result = {'min': min(suelo), 'max': max(suelo), 'avance': (y[0] - y[16]) , 'cicl
     check('walk: una pieza que falta da un error con su nombre', not r.get('ok') and 'NoEsta' in r.get('error', ''), r)
 
 
+def choques():
+    """check --animation: una bola de 0.4 cruza una caja de 1 m, en una recta con medidas conocidas."""
+    f = ruta('choques.blend')
+    bola = [{'frame': 1, 'value': [-1, 0, 0.5]}, {'frame': 41, 'value': [1, 0, 0.5]}]        # 5 cm por fotograma
+    r = cli('build', '--file', f, '--spec', spec('choques.json', {
+        'scene': {'frames': [1, 41]}, 'objects': [
+            {'name': 'Piso', 'type': 'cylinder', 'radius': 20, 'depth': 0.1, 'location': [0, 0, -0.05]},
+            {'name': 'Caja', 'type': 'cube', 'size': 1, 'location': [0, 0, 0.5]},
+            {'name': 'Guardada', 'type': 'cube', 'size': 0.1, 'location': [0, 0.4, 0.9]},
+            {'name': 'Lejos', 'type': 'cube', 'size': 0.3, 'location': [0, 1.5, 0.5]},
+            {'name': 'Bola', 'type': 'uv_sphere', 'radius': 0.2, 'location': [-1, 0, 0.5]},
+            {'name': 'Antena', 'type': 'cylinder', 'radius': 0.02, 'depth': 0.2, 'location': [-1, 0, 0.75], 'parent': 'Bola'}],
+        'animation': [{'object': 'Bola', 'property': 'location', 'keys': bola, 'interpolation': 'linear'}]}), '--save', f)
+    check('check --animation: escena de prueba', r.get('ok'), r.get('error'))
+    r = cli('check', '--file', f, '--animation')
+    c = r.get('collisions') or []
+    check('check --animation: solo la bola con la caja, sin lo que va con ella ni lo que ya estaba dentro',
+          [(x['object'], x['into'], x['joined']) for x in c] == [('Bola', 'Caja', False)], r.get('error') or c)
+    # entra cuando su frente pasa de -0.5 (x = -0.7, fotograma 7) y sale por el otro lado en el 35. Lo más hondo
+    # es 0.5: cuando un polo de la bola pasa por el centro de la caja (x = ±0.2, fotogramas 17 y 25)
+    check('check --animation: dice los fotogramas y la hondura', c and len(c[0]['frames']) == 1 and c[0]['frames'][0][0] in (7, 8)
+          and c[0]['frames'][0][1] in (34, 35) and 0.46 < c[0]['depth'] <= 0.5 and min(abs(c[0]['worst'] - 17), abs(c[0]['worst'] - 25)) <= 1, c)
+    r = cli('check', '--file', f, '--animation', '--frames', '1-6')
+    check('check --animation --frames: antes de llegar no hay choque', r.get('ok') and r['moves'] and r['collisions'] == [], r)
+
+
 def escena_foto(nombre):
     s = spec(nombre + '.json', {'removeDefaults': True, 'scene': {'resolution': [320, 180], 'frames': [1, 3]},
                            'materials': [{'name': 'Rojo', 'color': '#ff0000'}], 'objects': [
@@ -275,19 +298,4 @@ def lectura():
     check('argumentos que faltan: error en JSON con el uso', not r.get('ok') and r.get('usage'), r)
 
 
-def seguro(grupo):
-    """Un grupo que se rompe es una falla más, no el fin de los demás."""
-    inicio = time.time()
-    try:
-        grupo()
-        print('%-10s %3d s' % (grupo.__name__, time.time() - inicio), file=sys.stderr)
-    except Exception as e:
-        fallas.append({grupo.__name__: '%s: %s' % (type(e).__name__, e)})
-
-
-GRUPOS = (renders, ajuste, lectura, animacion, caminata, tipos, contornos, armado)
-if len(sys.argv) > 2:                        # solo algunos: comandos.py carpeta renders,ajuste
-    GRUPOS = [g for g in GRUPOS if g.__name__ in sys.argv[2].split(',')]
-with ThreadPoolExecutor(max(2, min(4, (os.cpu_count() or 4) // 2))) as ex:
-    list(ex.map(seguro, GRUPOS))
-terminar()
+correr((renders, ajuste, lectura, animacion, caminata, choques, tipos, contornos, armado))

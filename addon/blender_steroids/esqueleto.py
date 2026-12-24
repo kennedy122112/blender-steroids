@@ -388,7 +388,7 @@ def caminata(esq, w, suelas=None):
         apoyo.append(pisa)
     return fotos, {'step': round(paso, 4), 'stride': round(zancada, 4), 'legLength': round(L, 4),
                    'distance': round(zancada * N, 4) if avanza else 0.0, 'hipsDrop': round(-altura, 4),
-                   'kneeMax': round(rodilla, 1), '_apoyo': apoyo, '_borde': borde}
+                   'kneeMax': round(rodilla, 1), '_apoyo': apoyo, '_borde': borde, '_ciclo': C}
 
 
 # ----------------------------------------------------------------------------------- validar

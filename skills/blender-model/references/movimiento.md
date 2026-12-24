@@ -54,6 +54,7 @@ sube, baja y se mece, la cabeza asiente y, si se piden, los brazos se balancean 
 - El rebote del cuerpo se **mide** en cada fotograma para que el pie de apoyo toque el piso: la
   respuesta trae `footMinZ`, que debe ser 0. Si el personaje sostiene algo con las manos, no pongas
   `arms`: los brazos van en `body`.
+- `check -Animation` dice si algo se atraviesa al caminar (la mano y el cuerpo, por ejemplo).
 - `follow` hace que la cámara lo acompañe (el piso se desliza debajo): pon un piso con textura para que
   se note el avance. El ciclo se repite sin cortes; para un video, `render -Animation` (con `-Retro` si
   es estilo 32 bits) y une los fotogramas con ffmpeg.

@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 EJEMPLOS = os.path.join(REPO, 'examples')
@@ -54,6 +55,22 @@ def png(path):
     except OSError:
         return None
     return struct.unpack('>II', b[16:24]) if b[:8] == b'\x89PNG\r\n\x1a\n' else None
+
+
+def correr(grupos):
+    """Los grupos de una prueba, varios a la vez (o solo los nombrados en el segundo argumento), y el resumen."""
+    if len(sys.argv) > 2:
+        grupos = [g for g in grupos if g.__name__ in sys.argv[2].split(',')]
+
+    def seguro(grupo):
+        try:
+            grupo()
+        except Exception as e:
+            fallas.append({grupo.__name__: '%s: %s' % (type(e).__name__, e)})
+
+    with ThreadPoolExecutor(max(2, min(4, (os.cpu_count() or 4) // 2))) as ex:
+        list(ex.map(seguro, grupos))
+    terminar()
 
 
 def terminar():

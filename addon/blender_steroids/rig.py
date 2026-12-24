@@ -7,7 +7,7 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 from . import esqueleto as E
-from . import ops, validar
+from . import choques, ops, validar
 
 MODIFICADOR = 'bs_rig'
 
@@ -360,6 +360,11 @@ def _medir(arm, esq, fotos, info, suelas):
         {'footSlide': round(patina, 4)}
 
 
+def _visibles():
+    return [o for o in ops._scene().objects if o.type == 'MESH' and not o.hide_render
+            and o.display_type not in ('WIRE', 'BOUNDS')]
+
+
 def _clips(arm, esq, spec, avisos):
     s, hechos, acciones, rangos = ops._scene(), [], {}, {}
     suelas = _suelas(esq, arm, spec['parts'])
@@ -377,6 +382,8 @@ def _clips(arm, esq, spec, avisos):
             avisos += ['clip «%s»: %s' % (c['name'], a) for a in av]
             info = None
         listos.append((c['name'], fotos, info))
+    revision = choques.Revision(_visibles(), float(E.np.ptp([h['head'][2] for h in esq.lista] + [esq.h['head']['tail'][2]]))) \
+        if listos else None                          # con las piezas todavía en reposo
     _borrar_clips(arm)
     arm.data.pose_position = 'POSE'
     for nombre, fotos, info in listos:
@@ -388,6 +395,10 @@ def _clips(arm, esq, spec, avisos):
             r.update(_medir(arm, esq, fotos, info, suelas))
             if not any(info['_apoyo']):
                 del r['footSlide']
+        # de una caminata basta un ciclo; lo demás se mira entero, con el último fotograma incluido
+        fin = fotos[0][0] + info['_ciclo'] if info else fotos[-1][0]
+        r['collisions'] = revision.medir(range(fotos[0][0], fin + 1))
+        avisos += ['clip «%s»: %s' % (nombre, choques.texto(c)) for c in r['collisions'] if not c['joined']]
         hechos.append(r)
     if acciones:
         arm.animation_data.action = None
