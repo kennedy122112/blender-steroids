@@ -22,15 +22,18 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   blender:
-    name: Blender ${{ matrix.blender }} sin interfaz
+    name: Blender ${{ matrix.blender }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
+          # la más vieja que se admite y la actual. Las sumas (linux-x64.tar.xz) son las de
+          # https://download.blender.org/release/BlenderX.Y/blender-X.Y.Z.sha256
           - blender: '4.2.23'
-            # de https://download.blender.org/release/Blender4.2/blender-4.2.23.sha256 (linux-x64.tar.xz)
             sha256: bea0eb3146be13eae6225409a117b215184f41b7f79e799f97cb3abb8f6dc404
+          - blender: '5.2.2'
+            sha256: 84098912789dc450e95697c4184fb8a90acbe5111c2ba4aede3fecb57806a168
     env:
       BLENDER_DIR: ${{ github.workspace }}/../blender
     steps:
@@ -41,7 +44,8 @@ jobs:
       - name: Bibliotecas que Blender necesita en Linux
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 \
+            xvfb libgl1-mesa-dri
       - uses: actions/cache@v4
         id: cache
         with:
@@ -78,6 +82,14 @@ jobs:
           "
       - name: Integración (ejemplos, curvas, GLB, idempotencia, malla/curva, errores)
         run: python tests/integration/smoke.py "$RUNNER_TEMP/smoke"
+      - name: Comandos (check, contour, fit, walk, render, scene...) y tipos sin ejemplo
+        if: success() || failure()
+        run: python tests/integration/comandos.py "$RUNNER_TEMP/comandos"
+      - name: En vivo (Blender con ventana, en una pantalla virtual)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a -s "-screen 0 1280x800x24" python tests/integration/vivo.py "$RUNNER_TEMP/vivo"
       - name: status y doctor
         if: always()
         run: |

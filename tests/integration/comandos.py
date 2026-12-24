@@ -1,0 +1,293 @@
+"""
+Prueba de integración de los comandos que smoke.py no toca (check, contour, fit, walk, render, scene, info,
+save) y de los tipos de objeto sin ejemplo, con Blender sin interfaz. Cada grupo parte de una escena de
+medidas conocidas y va en su propio Blender, varios a la vez.
+
+    python tests/integration/comandos.py [carpeta_de_trabajo [grupo,grupo...]]
+"""
+import glob
+import math
+import os
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from comun import EJEMPLOS, check, cli, fallas, png, ruta, script, spec, terminar
+
+
+def cerca(a, b, tol=0.002):
+    return a is not None and abs(a - b) <= tol
+
+
+MEDIR = '''
+import bmesh
+result = {}
+for o in bpy.data.objects:
+    if o.type != 'MESH':
+        continue
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    zs = [(o.matrix_world @ v.co).z for v in o.data.vertices]
+    result[o.name] = {'v': len(bm.verts), 'f': len(bm.faces), 'vol': bm.calc_volume(signed=True),
+                      'dim': list(o.dimensions), 'zmin': min(zs), 'zmax': max(zs)}
+    bm.free()
+'''
+
+
+def tipos():
+    s = spec('tipos.json', {'objects': [
+        {'name': 'Rejilla', 'type': 'grid', 'size': [2, 3], 'xSegments': 4, 'ySegments': 5},
+        {'name': 'Esfera', 'type': 'uv_sphere', 'radius': 0.5, 'segments': 64, 'rings': 32},
+        {'name': 'Ico', 'type': 'ico_sphere', 'radius': 0.5, 'subdivisions': 4},
+        {'name': 'Cono', 'type': 'cone', 'radius': 0.3, 'depth': 1, 'segments': 64, 'origin': 'bottom'},
+        {'name': 'Aro', 'type': 'circle', 'radius': 0.4, 'segments': 24},
+        {'name': 'Disco', 'type': 'circle', 'radius': 0.4, 'segments': 24, 'fill': True},
+        {'name': 'Mona', 'type': 'monkey'},
+        # las dos últimas caras, al revés a propósito: se tienen que orientar solas
+        {'name': 'Tetra', 'type': 'mesh', 'vertices': [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+         'faces': [[0, 2, 1], [0, 1, 3], [1, 3, 2], [0, 2, 3]]},
+        {'name': 'Ala', 'type': 'membrane', 'root': [0, 0, 1], 'tip': [1, 0, 1.5],
+         'fingers': [[1.2, 0, 1], [0.8, 0, 0.6], [0.3, 0, 0.5]], 'thickness': 0.01, 'bones': 0.02},
+        {'name': 'Cola', 'type': 'tube', 'curve': [[0, 0, 0], [0.5, 0, 0], [1, 0, 1]], 'steps': 8, 'radius': 0.05}]})
+    r = cli('build', '--file', ruta('tipos.blend'), '--spec', s, '--save', ruta('tipos.blend'))
+    check('tipos: construye los que no tienen ejemplo, sin avisos', r.get('ok') and not r.get('warnings'),
+          r.get('error') or r.get('warnings'))
+    m = cli('exec', '--file', ruta('tipos.blend'), '--script', script('medir.py', MEDIR)).get('result') or {}
+
+    def pieza(nombre, prueba):
+        try:
+            bien = bool(prueba(m[nombre]))
+        except (KeyError, TypeError):
+            bien = False
+        check('tipos: ' + nombre, bien, m.get(nombre))
+    esfera = 4 / 3 * math.pi * 0.5 ** 3
+    pieza('Rejilla', lambda d: d['v'] == 30 and d['f'] == 20 and cerca(d['dim'][0], 2) and cerca(d['dim'][1], 3))
+    pieza('Esfera', lambda d: cerca(d['dim'][2], 1) and cerca(d['vol'], esfera, 0.01))
+    pieza('Ico', lambda d: cerca(d['dim'][2], 1, 0.01) and cerca(d['vol'], esfera, 0.02))
+    pieza('Cono', lambda d: cerca(d['vol'], math.pi * 0.09 / 3, 0.002) and cerca(d['zmin'], 0) and cerca(d['zmax'], 1))
+    pieza('Aro', lambda d: d['v'] == 24 and d['f'] == 0)
+    pieza('Disco', lambda d: d['v'] == 24 and d['f'] == 1)
+    pieza('Mona', lambda d: d['v'] > 400)
+    pieza('Tetra', lambda d: cerca(d['vol'], 1 / 6, 1e-4))
+    pieza('Ala', lambda d: cerca(d['dim'][0], 1.2, 0.05) and d['vol'] > 0)
+    antes = (m.get('Cola') or {}).get('v')
+    s = spec('cola.json', {'objects': [{'name': 'Cola', 'type': 'tube', 'steps': 20, 'radius': 0.05,
+                                        'curve': [[0, 0, 0], [0.5, 0, 0], [1, 0, 1]]}]})
+    cli('build', '--file', ruta('tipos.blend'), '--spec', s, '--save', ruta('tipos2.blend'))
+    m = cli('exec', '--file', ruta('tipos2.blend'), '--script', ruta('medir.py')).get('result') or {}
+    despues = (m.get('Cola') or {}).get('v')
+    check('tipos: cambiar steps rehace el tubo', antes and despues and despues > antes, [antes, despues])
+
+
+def armado():
+    s = spec('armado.json', {'objects': [
+        {'name': 'Caja', 'type': 'cube', 'size': 1, 'origin': 'bottom'},
+        {'name': 'Tapa', 'type': 'cube', 'size': [0.5, 0.5, 0.1], 'location': [0, 0, 1.05]},
+        {'name': 'Flota', 'type': 'cube', 'size': 0.2, 'location': [2, 0, 2]},
+        {'name': 'Adentro', 'type': 'cube', 'size': 0.2, 'location': [0, 0, 0.5]},
+        {'name': 'Cruza', 'type': 'cube', 'size': 0.4, 'location': [0.5, 0, 0.5]},
+        # abierto por arriba: lo que está en el hueco se ve, así que no está enterrado
+        {'name': 'Vaso', 'type': 'lathe', 'profile': [[0, 0], [0.5, 0], [0.5, 1], [0.45, 1], [0.45, 0.05], [0, 0.05]],
+         'location': [-3, 0, 0]},
+        {'name': 'Hielo', 'type': 'cube', 'size': 0.2, 'location': [-3, 0, 0.5]},
+        {'name': 'Oculta', 'type': 'cube', 'size': 0.2, 'location': [3, 0, 3], 'hideRender': True}]})
+    r = cli('build', '--file', ruta('armado.blend'), '--spec', s, '--save', ruta('armado.blend'))
+    check('check: escena de prueba', r.get('ok'), r.get('error'))
+    r = cli('check', '--file', ruta('armado.blend'))
+    check('check: encuentra las piezas que flotan y solo esas', [f['object'] for f in r.get('floating', [])] == ['Flota', 'Hielo'], r)
+    check('check: encuentra la pieza encerrada en otra',
+          [(b['object'], b['inside']) for b in r.get('buried', [])] == [('Adentro', 'Caja')], r)
+    check('check: encuentra las que se cruzan',
+          [{c['a'], c['b']} for c in r.get('intersecting', [])] == [{'Caja', 'Cruza'}], r)
+    r = cli('check', '--file', ruta('armado.blend'), '--objects', 'Tapa')
+    check('check: con --objects solo habla de esas', r.get('ok') and not r['floating'] and not r['buried']
+          and not r['intersecting'], r)
+
+
+def contornos():
+    def uno(nombre, imagen, *args):
+        p = ruta('contorno_%s.png' % nombre)
+        img = os.path.join(EJEMPLOS, imagen)
+        r = cli('contour', '--image', img, '--preview', p, *args)
+        check('contour %s: vista previa del tamaño de la imagen' % nombre, r.get('ok') and png(p) == png(img),
+              r.get('error') or [png(p), png(img)])
+        return r
+    r = uno('engrane', os.path.join('siluetas', 'engrane.png'), '--height', 0.1, '--coefficients')
+    lazos = r.get('loops') or []
+    check('contour engrane: tiene contorno y agujero', len(lazos) >= 2 and all(l.get('method') for l in lazos), lazos)
+    r = uno('jarron', os.path.join('siluetas', 'jarron.png'), '--lathe', '--height', 0.3)
+    zs = [z for _, z in r.get('profile') or [[0, 0]]]
+    check('contour jarrón: el perfil mide lo pedido', cerca(max(zs) - min(zs), 0.3, 0.003), [min(zs), max(zs)])
+    r = uno('lumo', os.path.join('lumo', 'frente.png'), '--strokes')
+    check('contour lumo: encuentra las partes finas', len(r.get('strokes') or []) >= 4, r.get('strokes'))
+    r = cli('contour', '--image', ruta('no-existe.png'))
+    check('contour: una imagen que falta da un error claro', not r.get('ok') and 'no-existe.png' in r.get('error', ''), r)
+
+
+def ajuste():
+    def figura(ancho, z):
+        return {'materials': [{'name': 'Gris', 'color': '#808080'}], 'objects': [
+            {'name': 'Cuerpo', 'type': 'cube', 'size': [1, 0.6, 1.2], 'location': [0, 0, 0.6], 'material': 'Gris'},
+            {'name': 'Cabeza', 'type': 'uv_sphere', 'radius': 0.4, 'location': [0, 0, z], 'scale': [ancho, 1, 1],
+             'material': 'Gris'}]}
+    cli('build', '--file', ruta('ref.blend'), '--spec', spec('ref.json', figura(1.0, 1.5)), '--save', ruta('ref.blend'))
+    r = cli('render', '--file', ruta('ref.blend'), '--path', ruta('ref.png'), '--view', 'front', '--engine', 'workbench',
+            '--resolution', '400x400', '--transparent')
+    check('fit: render de referencia', png(ruta('ref.png')) == (400, 400), r.get('error'))
+    mal = spec('mal.json', figura(1.45, 1.65))
+    cli('build', '--file', ruta('mal.blend'), '--spec', mal, '--save', ruta('mal.blend'))
+    partes = spec('partes.json', [{'name': 'Cabeza', 'params': 'sx z'}])
+    r = cli('fit', '--file', ruta('mal.blend'), '--reference', ruta('ref.png'), '--view', 'front', '--parts', partes,
+            '--budget', 120, '--save', ruta('bien.blend'))
+    cab = (r.get('parts') or {}).get('Cabeza') or {}
+    check('fit: mejora la silueta', r.get('ok') and r['iouEnd'] > r['iouStart'] + 0.02 and r['iouEnd'] > 0.97,
+          r.get('error') or [r.get('iouStart'), r.get('iouEnd')])
+    check('fit: recupera el ancho y la altura de verdad', cab and cerca(cab['scale'][0], 1.0, 0.06)
+          and cerca(cab['location'][2], 1.5, 0.04), cab)
+    import json
+    r = cli('build', '--file', ruta('parche.blend'), '--spec', mal, '--patch', script('fit.json', json.dumps(r)),
+            '--save', ruta('parche.blend'))
+    r = cli('exec', '--file', ruta('parche.blend'), '--script',
+            script('leer_cabeza.py', "o = bpy.data.objects['Cabeza']\nresult = [o.scale.x, o.location.z]"))
+    check('fit: build --patch aplica el resultado', cab and cerca(r['result'][0], cab['scale'][0])
+          and cerca(r['result'][1], cab['location'][2]), r)
+
+
+def caminata():
+    s = spec('robot.json', {'objects': [
+        {'name': 'PieI', 'type': 'cube', 'size': [0.12, 0.25, 0.06], 'location': [-0.1, -0.03, 0.03]},
+        {'name': 'PieD', 'type': 'cube', 'size': [0.12, 0.25, 0.06], 'location': [0.1, -0.03, 0.03]},
+        {'name': 'PiernaI', 'type': 'cube', 'size': [0.08, 0.08, 0.3], 'location': [-0.1, 0, 0.2]},
+        {'name': 'PiernaD', 'type': 'cube', 'size': [0.08, 0.08, 0.3], 'location': [0.1, 0, 0.2]},
+        {'name': 'Torso', 'type': 'cube', 'size': [0.4, 0.2, 0.4], 'location': [0, 0, 0.55]},
+        {'name': 'Cabeza', 'type': 'cube', 'size': 0.2, 'location': [0, 0, 0.85]}]})
+    cli('build', '--file', ruta('robot.blend'), '--spec', s, '--save', ruta('robot.blend'))
+    w = spec('caminata.json', {'cycle': 16, 'cycles': 2, 'angle': 20, 'lift': 0.03, 'legs': [
+        {'pivot': [-0.1, 0, 0.35], 'parts': ['PieI', 'PiernaI'], 'foot': 'PieI'},
+        {'pivot': [0.1, 0, 0.35], 'parts': ['PieD', 'PiernaD'], 'foot': 'PieD'}],
+        'body': {'pivot': [0, 0, 0.35], 'parts': ['Torso']}, 'head': {'pivot': [0, 0, 0.75], 'parts': ['Cabeza']}})
+    r = cli('walk', '--file', ruta('robot.blend'), '--spec', w, '--save', ruta('camina.blend'))
+    check('walk: arma el ciclo pedido', r.get('ok') and r.get('frames') == [1, 32] and cerca(r.get('footMinZ'), 0),
+          r.get('error') or r)
+    m = cli('exec', '--file', ruta('camina.blend'), '--script', script('paso.py', '''
+s = bpy.context.scene
+pies = [bpy.data.objects[n] for n in ('PieI', 'PieD')]
+suelo, y, giro = [], [], []
+for f in range(1, 33):
+    s.frame_set(f)
+    suelo.append(min((p.matrix_world @ v.co).z for p in pies for v in p.data.vertices))
+    y.append(bpy.data.objects['Torso'].matrix_world.translation.y)
+    giro.append([round(a, 4) for o in bpy.data.objects if o.name.startswith('bs_walk_') and o.name != 'bs_walk_raiz'
+                 for a in o.rotation_euler])
+result = {'min': min(suelo), 'max': max(suelo), 'avance': (y[0] - y[16]) , 'ciclo': giro[0] == giro[16],
+          'mueve': giro[0] != giro[4]}
+''')).get('result') or {}
+    check('walk: el pie de apoyo pisa el suelo en todos los fotogramas', cerca(m.get('min'), 0) and cerca(m.get('max'), 0), m)
+    check('walk: el ciclo se repite y avanza lo que dice', m.get('ciclo') and m.get('mueve')
+          and cerca(m.get('avance'), (r.get('distance') or 0) / 2, 0.02), [m, r.get('distance')])
+    r = cli('walk', '--file', ruta('robot.blend'), '--spec',
+            spec('sin_pieza.json', {'legs': [{'pivot': [0, 0, 0], 'parts': ['NoEsta']}]}))
+    check('walk: una pieza que falta da un error con su nombre', not r.get('ok') and 'NoEsta' in r.get('error', ''), r)
+
+
+def escena_foto(nombre):
+    s = spec(nombre + '.json', {'removeDefaults': True, 'scene': {'resolution': [320, 180], 'frames': [1, 3]},
+                           'materials': [{'name': 'Rojo', 'color': '#ff0000'}], 'objects': [
+        {'name': 'Bola', 'type': 'uv_sphere', 'radius': 0.5, 'material': 'Rojo'},
+        {'name': 'Luz', 'type': 'light', 'light': 'sun', 'energy': 3, 'rotation': [40, 0, 20]},
+        {'name': 'Cam', 'type': 'camera', 'frame': ['Bola'], 'view': 'front'}],
+        'animation': [{'object': 'Bola', 'property': 'location',
+                       'keys': [{'frame': 1, 'value': [0, 0, 0]}, {'frame': 3, 'value': [0.5, 0, 0]}]}]})
+    f = ruta(nombre + '.blend')
+    cli('build', '--file', f, '--spec', s, '--save', f)
+    return f
+
+
+# lo que se ve de verdad en una imagen: el color de un punto (x, y de 0 a 1)
+PIXEL = '''
+def px(ruta, x, y):
+    im = bpy.data.images.load(ruta)
+    w, h = im.size
+    i = (int(y * (h - 1)) * w + int(x * (w - 1))) * 4
+    return [round(v, 3) for v in im.pixels[i:i + 4]]
+'''
+
+
+def renders():
+    f = escena_foto('foto')
+    antes = os.path.getmtime(f)
+    casos = [
+        ('cycles', (320, 180), ['--engine', 'cycles', '--samples', 1]),
+        ('preview', (160, 90), ['--preview']),
+        ('resolution y percentage', (100, 60), ['--engine', 'workbench', '--resolution', '200x120', '--percentage', 50]),
+        ('view ortho', (320, 180), ['--engine', 'workbench', '--view', 'right', '--ortho']),
+        ('retro', (640, 360), ['--engine', 'workbench', '--retro', '--retro-width', 160, '--retro-scale', 4]),
+        ('transparent', (320, 180), ['--engine', 'workbench', '--transparent']),
+    ]
+    for nombre, tam, args in casos:
+        p = ruta('r_%s.png' % nombre.replace(' ', '_'))
+        r = cli('render', '--file', f, '--path', p, *args)
+        check('render ' + nombre, r.get('ok') and png(p) == tam and tuple(r.get('size') or ()) == tam,
+              r.get('error') or [png(p), r.get('size')])
+    r = cli('render', '--file', f, '--path', ruta('nada.png'), '--camera', 'NoHay')
+    check('render: una cámara que no existe da un error', not r.get('ok') and 'NoHay' in r.get('error', ''), r)
+    check('render: no cambia el archivo', os.path.getmtime(f) == antes)
+    r = cli('exec', '--file', f, '--script', script('pixeles.py', PIXEL + 'result = [px(%r, 0.5, 0.5), px(%r, 0.02, 0.02)]'
+                                                    % ((ruta('r_transparent.png'),) * 2)))
+    centro, esquina = r.get('result') or ([0] * 4, [1] * 4)
+    check('render: la bola sale roja y opaca, y el fondo transparente', centro[0] > 0.3 and centro[0] > 2 * centro[1]
+          and centro[3] > 0.99 and esquina[3] < 0.01, r)
+
+
+def animacion():
+    f = escena_foto('anim')
+    r = cli('render', '--file', f, '--path', ruta('anim.png'), '--engine', 'workbench', '--animation', '--frames', '1-3')
+    cuadros = sorted(glob.glob(ruta('anim_*.png')))
+    check('render animation: un archivo por fotograma', r.get('ok') and len(cuadros) == 3, r.get('error') or cuadros)
+    m = cli('exec', '--file', f, '--script', script('pixeles_anim.py', PIXEL + 'result = [px(%r, 0.5, 0.5), px(%r, 0.5, 0.5)]'
+                                                    % (cuadros[0], cuadros[-1]))).get('result')
+    check('render animation: los fotogramas son distintos', m and m[0] != m[1], m)
+
+
+def lectura():
+    s = spec('leer.json', {'removeDefaults': True, 'scene': {'fps': 30, 'frames': [1, 90], 'resolution': [800, 600]},
+                           'materials': [{'name': 'Azul', 'color': '#3366cc', 'roughness': 0.25}], 'objects': [
+        {'name': 'Base', 'type': 'cube', 'size': [2, 1, 0.5], 'material': 'Azul', 'collection': 'Grupo'},
+        {'name': 'Hijo', 'type': 'uv_sphere', 'radius': 0.2, 'location': [0, 0, 1], 'parent': 'Base',
+         'modifiers': [{'type': 'subsurf', 'levels': 1}]}, {'name': 'Cam', 'type': 'camera'}]})
+    f = ruta('leer.blend')
+    cli('build', '--file', f, '--spec', s, '--save', f)
+    r = cli('info', '--file', f)
+    check('info: lo que hay en el archivo', r.get('ok') and r['fps'] == 30 and r['frames'] == [1, 90]
+          and r['resolution'] == [800, 600] and r['camera'] == 'Cam' and r['counts']['meshes'] == 2, r)
+    r = cli('scene', '--file', f)
+    todo = str(r)
+    check('scene: nombra los objetos y el color del material', r.get('ok')
+          and all(x in todo for x in ('Base', 'Hijo', 'Cam', 'Azul', '#3366cc')), r)
+    r = cli('scene', '--file', f, '--object', 'Hijo')
+    check('scene --object: padre y modificador', r.get('ok') and 'Base' in str(r) and 'SUBSURF' in str(r).upper(), r)
+    r = cli('scene', '--file', f, '--object', 'Nadie')
+    check('scene --object: uno que no existe da error', not r.get('ok') and 'Nadie' in r.get('error', ''), r)
+    r = cli('save', '--file', f, '--path', ruta('copia.blend'))
+    check('save: guarda en otra ruta', r.get('ok') and os.path.exists(ruta('copia.blend')), r)
+    r = cli('build', '--file', f, '--spec', ruta('no-hay.json'))
+    check('build: un spec que falta da un error claro', not r.get('ok') and 'no-hay.json' in r.get('error', ''), r)
+    r = cli('render', '--file', f)
+    check('argumentos que faltan: error en JSON con el uso', not r.get('ok') and r.get('usage'), r)
+
+
+def seguro(grupo):
+    """Un grupo que se rompe es una falla más, no el fin de los demás."""
+    inicio = time.time()
+    try:
+        grupo()
+        print('%-10s %3d s' % (grupo.__name__, time.time() - inicio), file=sys.stderr)
+    except Exception as e:
+        fallas.append({grupo.__name__: '%s: %s' % (type(e).__name__, e)})
+
+
+GRUPOS = (renders, ajuste, lectura, animacion, caminata, tipos, contornos, armado)
+if len(sys.argv) > 2:                        # solo algunos: comandos.py carpeta renders,ajuste
+    GRUPOS = [g for g in GRUPOS if g.__name__ in sys.argv[2].split(',')]
+with ThreadPoolExecutor(max(2, min(4, (os.cpu_count() or 4) // 2))) as ex:
+    list(ex.map(seguro, GRUPOS))
+terminar()

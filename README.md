@@ -1,7 +1,7 @@
 # blender-steroids
 
 <p align="center">
-  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.22.0-0a7bbb?style=for-the-badge">
+  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.22.1-0a7bbb?style=for-the-badge">
   <a href="https://github.com/kennedy122112/blender-steroids/actions/workflows/tests.yml"><img alt="Pruebas" src="https://img.shields.io/github/actions/workflow/status/kennedy122112/blender-steroids/tests.yml?branch=main&label=pruebas&style=for-the-badge"></a>
   <img alt="Skills" src="https://img.shields.io/badge/skills-4-5fa500?style=for-the-badge">
   <img alt="Blender" src="https://img.shields.io/badge/Blender-4.2%20%C2%B7%205.x-e87d0d?style=for-the-badge&logo=blender&logoColor=white">
@@ -218,6 +218,8 @@ El formato del spec está en [`skills/blender-model/SKILL.md`](skills/blender-mo
 |---|---|
 | `addon/blender_steroids/` | El add-on: `server.py` (puerto local), `ops.py` (todas las operaciones con `bpy`), `contours.py` (contornos, Fourier y polígonos, torno, dos vistas y trazos; solo NumPy), `formato.py` (lo que se lee del spec: colores, rutas, hoja de vistas), `validar.py` (revisa el spec entero antes de tocar la escena), `mascaras.py` (siluetas e IoU para comparar; solo NumPy), `vistas.py` (emparejar las partes finas de las dos vistas; solo NumPy), `dynamics.py` (oscilar, resorte, péndulo y seguir, con RK4; sin dependencias). Todo menos `server.py` y `ops.py` se prueba sin Blender |
 | `tests/integration/smoke.py` | Prueba con Blender de verdad: ejemplos, curvas horneadas, GLB reabierto, período del péndulo, idempotencia, objetos ajenos, reemplazo malla/curva y archivo intacto ante un error |
+| `tests/integration/comandos.py` | Con Blender: `check`, `contour`, `fit`, `walk`, `render`, `scene`, `info` y `save` sobre escenas de medidas conocidas, y los tipos de objeto sin ejemplo. `comandos.py carpeta renders,ajuste` corre solo esos grupos |
+| `tests/integration/vivo.py` | Abre su propio Blender con ventana (otro puerto, configuración de fábrica) y prueba la conexión en vivo y la vuelta atrás de un build que falla |
 | `.github/workflows/tests.yml` | CI: pruebas unitarias (Python 3.10 y 3.12) y Blender 4.2 sin interfaz con la prueba de integración, en cada PR |
 | `tests/` | Pruebas sin Blender de los módulos y de los ejemplos: `python -m unittest discover -s tests` (NumPy; también con el Python de Blender) |
 | `tests/estilo_json.py` | El formato de los specs de `examples/`: `python tests/estilo_json.py examples/*.json` lo aplica (solo cambia espacios y saltos de línea) |
