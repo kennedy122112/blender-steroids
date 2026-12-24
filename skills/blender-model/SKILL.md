@@ -156,7 +156,8 @@ modificadores) y devuelve:
 - `intersecting`: pares que se cruzan, con qué fracción de cada uno queda dentro del otro. Muchas son
   uniones a propósito (orejas en la cabeza, manos en las mangas); fíjate en las que deberían ir **por
   fuera** (un bastón que atraviesa el abrigo, una mano que entra en la cara) y en fracciones altas.
-Las calcomanías se ignoran en los cruces. Ejecútalo después de cada `build` grande y antes del render final.
+Las calcomanías se ignoran en los cruces. Con `-Animation [-Frames 1-48]` busca las piezas que se atraviesan **al
+moverse** (`collisions`: cuáles, en qué fotogramas y cuánto). Ejecútalo después de cada `build` grande y antes del render final.
 
 ### Colocar sobre superficies (`attach`, `onSurface`)
 No calcules a ojo dónde queda la superficie de una pieza curva: deja que blender-cli la encuentre.

@@ -10,7 +10,7 @@ import shutil
 import struct
 from concurrent.futures import ThreadPoolExecutor
 
-from comun import EJEMPLOS, check, cli, fallas, ruta, script, spec, terminar
+from comun import EJEMPLOS, check, cli, correr, fallas, ruta, script, spec
 
 FIGURA = os.path.join(EJEMPLOS, 'brizna.json')
 ESQUELETO = os.path.join(EJEMPLOS, 'brizna', 'esqueleto.json')
@@ -138,11 +138,13 @@ def ejemplo():
           == [0, 0, 0], camina)
     if not r.get('ok'):
         return
+    check('avisa de lo que se mete bajo la ropa como unido, y de nada más', all(c['joined'] and c['into'] == 'Tunica'
+          for x in clips.values() for c in x['collisions']) and clips['Agacharse']['collisions'], clips)
     otra_vez = shutil.copy(con, ruta('repetido.blend'))
     antes = leer(base, 'antes.py', MALLAS + 'result = cajas(reposo())')
     with ThreadPoolExecutor(3) as ex:
-        m, g, _ = (ex.submit(*t) for t in ((leer, con, 'medir.py', MEDIR), (reabrir, con, glb),
-                                           (repetir, otra_vez, antes)))
+        m, g, _, _ = (ex.submit(*t) for t in ((leer, con, 'medir.py', MEDIR), (reabrir, con, glb),
+                                           (repetir, otra_vez, antes), (mano_en_la_cabeza, base)))
         m, alturas = m.result(), g.result()
     check('unir las piezas no las mueve', antes and corridas(antes, m.get('cajas')) < 1e-5, corridas(antes, m.get('cajas')))
     check('las botas pisan justo el piso en toda la caminata', m.get('suelo') and max(map(abs, m['suelo'])) < 1e-4, m.get('suelo'))
@@ -153,6 +155,25 @@ def ejemplo():
           and m.get('choca', 0) > 1 and m.get('oreja', 0) > 0.01, [m.get('mano'), m.get('choca'), m.get('oreja')])
     check('lo que cuelga de una pieza va con ella', abs(m.get('ojo', 1)) < 1e-4, m.get('ojo'))
     check('el GLB reabierto se agacha igual', cerca(alturas[0] - alturas[1], m.get('baja', 0)), [alturas, m.get('baja')])
+
+
+def mano_en_la_cabeza(base):
+    """El saludo que salió mal la primera vez: el brazo sube de más y la mano entra en la cabeza."""
+    with open(ESQUELETO, encoding='utf-8') as f:
+        e = json.load(f)
+    e['poses'] = {'mal': {'upper_arm.L': {'side': 112, 'forward': 8}, 'forearm.L': {'side': 38}}}
+    e['clips'] = [{'name': 'Mal', 'keys': [{'frame': 1}, {'frame': 12, 'pose': 'mal'}, {'frame': 24}]}]
+    e.pop('active')
+    f = ruta('mal.blend')
+    r = cli('rig', '--file', base, '--spec', spec('mano.json', e), '--save', f)
+    c = {(x['object'], x['into']): x for x in ((r.get('clips') or [{}])[0].get('collisions') or [])}
+    x = c.get(('ManoI', 'Cabeza')) or {}
+    check('avisa que la mano atraviesa la cabeza y en qué fotogramas', x.get('depth', 0) > 0.03 and not x['joined']
+          and x['frames'][0][0] > 4 and x['frames'][0][1] < 21 and x['worst'] in range(9, 16)
+          and any('ManoI' in a and 'Cabeza' in a for a in r.get('warnings') or []), r.get('error') or r.get('warnings'))
+    r = cli('check', '--file', f, '--animation', '--objects', 'ManoI')
+    c = [(x['object'], x['into']) for x in r.get('collisions') or []]
+    check('check --animation encuentra lo mismo en el archivo', ('ManoI', 'Cabeza') in c, r.get('error') or c)
 
 
 def repetir(con, antes):
@@ -224,15 +245,4 @@ result = {'pies': result, 'n': len(t), 'hueco': t[abs(t[:, 2] - 0.7) < 0.045].me
     check('exporta FBX', r.get('ok') and (r.get('bytes') or 0) > 10000, r)
 
 
-def seguro(fn):
-    try:
-        fn()
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        fallas.append({fn.__name__: '%s: %s' % (type(e).__name__, e)})
-
-
-with ThreadPoolExecutor(2) as ex:
-    list(ex.map(seguro, (ejemplo, casos)))
-terminar()
+correr((ejemplo, casos))

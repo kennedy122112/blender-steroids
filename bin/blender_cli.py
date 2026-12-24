@@ -26,6 +26,7 @@ Uso (toda salida es JSON por stdout):
                                             referencia | render alineado a su figura | siluetas
                                             superpuestas, con guías cada 10 % y medidas (IoU, anchos)
   check [--objects a,b] [--tolerance 0.004] piezas que flotan, enterradas o que se atraviesan
+  check --animation [--frames 1-48]         piezas que se atraviesan al moverse, y en qué fotogramas
   walk --spec caminata.json [--save x.blend] ciclo de caminata sin huesos (pies planos, rebote medido)
   rig --spec esqueleto.json [--save x.blend] esqueleto para un personaje de dos piernas: une sus piezas a los
                                             huesos y hace sus clips (poses y caminata con rodillas)
@@ -699,6 +700,10 @@ def cmd_contour(a):
 
 def cmd_check(a):
     args = {'tolerance': a.tolerance}
+    if a.animation:
+        args['animation'] = True
+        if a.frames:
+            args['frames'] = [int(x) for x in a.frames.split('-')]
     if a.objects:
         args['objects'] = [x.strip() for x in a.objects.split(',')]
     return run('check', args, a)
@@ -964,6 +969,8 @@ def main(argv):
     sp = p('check')
     sp.add_argument('--objects')
     sp.add_argument('--tolerance', type=float, default=0.004)
+    sp.add_argument('--animation', action='store_true')
+    sp.add_argument('--frames')
     a = ap.parse_args(argv)
     w = copy_warning()
     if w and a.cmd != 'doctor':

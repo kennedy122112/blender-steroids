@@ -2783,7 +2783,10 @@ def _inside_fraction(samples, tree):
 
 def op_check(args):
     """Busca problemas de armado: piezas que flotan sin tocar nada, piezas enterradas dentro de otra
-    (no se ven) y piezas que se atraviesan. Ignora cámaras, luces, cortadores y lo oculto en el render."""
+    (no se ven) y piezas que se atraviesan. Ignora cámaras, luces, cortadores y lo oculto en el render.
+    Con `animation`, las que se atraviesan al moverse (choques.py), en `frames` o en los de la escena."""
+    if args.get('animation'):
+        return _check_animacion(args)
     tol = float(args.get('tolerance', 0.004))
     nombres = args.get('objects')
     s = _scene()
@@ -2863,6 +2866,34 @@ def op_check(args):
             'intersecting': atraviesan[:40],
             'note': 'intersecting incluye uniones a propósito (orejas en la cabeza, manos en las mangas): '
                     'revisa sobre todo las fracciones altas y las piezas que deberían ir por fuera.'}
+
+
+def _check_animacion(args):
+    """check con animation: se compara con el reposo (de un esqueleto de `rig`) o con el primer fotograma."""
+    from . import choques, rig
+    s = _scene()
+    desde, hasta = args.get('frames') or (s.frame_start, s.frame_end)
+    if hasta < desde:
+        raise ValueError('frames: %d-%d está al revés' % (desde, hasta))
+    actual = s.frame_current
+    s.frame_set(desde)
+    try:
+        with rig.en_reposo():
+            r = choques.Revision(rig._visibles())
+        # como mucho 120 fotogramas repartidos: en una animación larga, uno de cada varios
+        paso = max(1, -(-(hasta - desde + 1) // 120))
+        fotogramas = range(desde, hasta + 1, paso)
+        alto = r.lo_que_se_mueve(fotogramas[::max(1, len(fotogramas) // 8)])
+        r.escala(alto)
+        cruces = r.medir(fotogramas) if alto else []
+    finally:
+        s.frame_set(actual)
+    if args.get('objects'):
+        sel = set(args['objects'])
+        cruces = [c for c in cruces if c['object'] in sel or c['into'] in sel]
+    return {'checked': len(r.piezas), 'moves': bool(alto), 'frames': [desde, hasta], 'every': paso, 'collisions': cruces,
+            'note': 'collisions: puntos que en reposo están fuera de la otra pieza y al moverse quedan dentro. Con '
+                    'joined: true las dos ya se tocaban (brazo y torso): míralas en el fotograma worst antes de cambiar nada.'}
 
 
 def op_import(args):
