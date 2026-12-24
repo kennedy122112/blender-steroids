@@ -27,7 +27,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        blender: ['4.2.23']
+        include:
+          - blender: '4.2.23'
+            # de https://download.blender.org/release/Blender4.2/blender-4.2.23.sha256 (linux-x64.tar.xz)
+            sha256: bea0eb3146be13eae6225409a117b215184f41b7f79e799f97cb3abb8f6dc404
     env:
       BLENDER_DIR: ${{ github.workspace }}/../blender
     steps:
@@ -44,14 +47,24 @@ jobs:
         with:
           path: ${{ env.BLENDER_DIR }}
           key: blender-${{ matrix.blender }}-linux-x64
-      - name: Descargar Blender (blender.org, con verificación sha256)
+      - name: Descargar Blender (blender.org o un espejo, con verificación sha256)
         if: steps.cache.outputs.cache-hit != 'true'
+        # blender.org a veces responde 403 a las máquinas de GitHub: si falla, se prueba con los espejos.
+        # La suma está fija arriba, así que da igual de dónde venga el archivo.
         run: |
-          V=${{ matrix.blender }}; S=${V%.*}
+          V=${{ matrix.blender }}; S=${V%.*}; F="blender-$V-linux-x64.tar.xz"
           mkdir -p "$BLENDER_DIR" && cd "$BLENDER_DIR"
-          curl -sSfLO "https://download.blender.org/release/Blender$S/blender-$V-linux-x64.tar.xz"
-          curl -sSfL "https://download.blender.org/release/Blender$S/blender-$V.sha256" | grep linux-x64.tar.xz | sha256sum -c -
-          tar -xJf "blender-$V-linux-x64.tar.xz" && rm "blender-$V-linux-x64.tar.xz"
+          for BASE in https://download.blender.org https://mirrors.dotsrc.org/blender https://mirror.clarkson.edu/blender; do
+            echo "Probando $BASE"
+            if curl -sSfL --retry 2 --connect-timeout 20 --max-time 600 -o "$F" "$BASE/release/Blender$S/$F" \
+                && echo "${{ matrix.sha256 }}  $F" | sha256sum -c -; then
+              tar -xJf "$F" && rm "$F"
+              exit 0
+            fi
+            rm -f "$F"
+          done
+          echo "::error::No se pudo descargar Blender $V de ninguna fuente"
+          exit 1
       - name: Ubicar Blender
         run: echo "BLENDER_STEROIDS_BLENDER=$(ls -d "$BLENDER_DIR"/blender-*-linux-x64)/blender" >> "$GITHUB_ENV"
       - name: Pruebas unitarias con el Python de Blender
