@@ -47,6 +47,7 @@ Las opciones también se aceptan al estilo PowerShell: -Path, -Spec, -File...
 """
 import argparse
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -72,6 +73,15 @@ def _read_version():
         return None
 
 
+def _modulo(nombre):
+    """Un módulo del add-on que no necesita Blender (el paquete entero sí: importa bpy)."""
+    spec = importlib.util.spec_from_file_location('bs_' + nombre, os.path.join(ADDON_DIR, 'blender_steroids', nombre + '.py'))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+puente = _modulo('puente')
 VERSION = _read_version()
 WARNINGS = []          # avisos que acompañan a cualquier respuesta (copia distinta, add-on desactualizado)
 LAST_CONNECT_ERROR = None
@@ -203,7 +213,8 @@ def live(cmd, args=None, timeout=600):
     try:
         with s:
             s.settimeout(timeout)
-            s.sendall(json.dumps({'cmd': cmd, 'args': args or {}}, ensure_ascii=False).encode('utf-8') + b'\n')
+            pedido = {'cmd': cmd, 'args': args or {}, 'clave': puente.leer_clave(PORT)}
+            s.sendall(json.dumps(pedido, ensure_ascii=False).encode('utf-8') + b'\n')
             data = b''
             while not data.endswith(b'\n'):
                 chunk = s.recv(1 << 16)
@@ -223,7 +234,12 @@ def live(cmd, args=None, timeout=600):
     except ValueError:
         return {'ok': False, 'error': 'Respuesta no válida en el puerto %d: no parece blender-steroids.' % PORT,
                 'hint': 'Otro programa usa ese puerto. Define BLENDER_STEROIDS_PORT con otro número.'}
-    check_bridge(resp.pop('_bridge', None) if isinstance(resp, dict) else None)
+    if not isinstance(resp, dict):
+        return {'ok': False, 'error': 'Respuesta no válida en el puerto %d: no parece blender-steroids.' % PORT}
+    check_bridge(resp.pop('_bridge', None))
+    if resp.get('auth') is False:
+        resp['hint'] = ('La clave se lee de %s y la crea el Blender que abre el puente. Tiene que ser de la misma '
+                        'cuenta de usuario. Si lo es, cierra y vuelve a abrir Blender.' % puente.ruta_clave(PORT))
     return resp
 
 
@@ -323,6 +339,8 @@ def cmd_status(a):
     if st['bridge']:
         info.pop('ok', None)
         st['scene'] = info
+    elif info and info.get('auth') is False:
+        st['bridgeError'], st['hint'] = info['error'], info['hint']
     if not exe:
         st['ok'] = False
         st['error'] = 'Blender no está instalado (o no está en la carpeta de siempre).'
@@ -722,10 +740,13 @@ def _network_drives():
 
 def _probe_port():
     """'bridge' si responde blender-steroids, 'other' si otro programa usa el puerto, 'free' si nadie,
-    'sandbox' si el agente no puede abrir conexiones locales."""
+    'clave' si es blender-steroids pero no acepta la clave, 'sandbox' si el agente no puede abrir
+    conexiones locales."""
     resp = live('ping', timeout=5)
     if resp is None:
         return 'sandbox' if LAST_CONNECT_ERROR == 'sandbox' else 'free'
+    if resp.get('auth') is False:
+        return 'clave'
     return 'bridge' if resp.get('pong') else 'other'
 
 
@@ -777,6 +798,9 @@ def cmd_doctor(a):
     elif estado == 'other':
         check('puerto', False, 'Otro programa responde en el puerto %d' % PORT,
               'Define BLENDER_STEROIDS_PORT con otro número (igual para Blender y blender-cli) y reabre Blender.')
+    elif estado == 'clave':
+        check('puente', False, 'El Blender del puerto %d no acepta la clave de %s' % (PORT, puente.ruta_clave(PORT)),
+              'Cierra y vuelve a abrir Blender: crea una clave nueva. Si lo abrió otra cuenta de usuario, usa la misma.')
     elif estado == 'free':
         check('puente', False, 'Blender %s, puente sin respuesta en el puerto %d'
               % ('abierto' if abierto else 'cerrado', PORT),

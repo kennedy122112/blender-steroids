@@ -1,13 +1,14 @@
 """
 blender-steroids: deja que tu agente de IA trabaje en el Blender que tienes abierto.
 
-Al activarse abre un puerto local (127.0.0.1:9777) por el que blender-cli envía pedidos.
+Al activarse abre un puerto local (127.0.0.1:9777) por el que blender-cli envía pedidos, con una
+clave que solo puede leer la cuenta del usuario.
 Panel en la Vista 3D -> barra lateral (N) -> pestaña «Steroids».
 """
 bl_info = {
     'name': 'blender-steroids',
     'author': 'kennedy122112',
-    'version': (1, 21, 0),
+    'version': (1, 23, 0),
     'blender': (4, 2, 0),
     'location': 'Vista 3D > Barra lateral > Steroids',
     'description': 'Puente local entre tu agente de IA (Claude Code, Codex...) y Blender',
@@ -33,7 +34,7 @@ class BS_OT_toggle(bpy.types.Operator):
                 server.start()
                 self.report({'INFO'}, 'blender-steroids escuchando en el puerto %d' % server.PORT)
             except OSError as e:
-                self.report({'ERROR'}, 'No se pudo abrir el puerto %d: %s' % (server.PORT, e))
+                self.report({'ERROR'}, 'No se pudo abrir el puente en el puerto %d: %s' % (server.PORT, e))
         return {'FINISHED'}
 
 
@@ -59,8 +60,8 @@ def _autostart():
     try:
         server.start()
     except OSError as e:
-        # el puerto ya lo usa otro Blender abierto: este se queda sin puente
-        print('blender-steroids: no se pudo abrir el puerto %d (%s)' % (server.PORT, e))
+        # casi siempre, que el puerto ya lo usa otro Blender abierto: este se queda sin puente
+        print('blender-steroids: no se pudo abrir el puente en el puerto %d (%s)' % (server.PORT, e))
     return None
 
 
