@@ -4,6 +4,7 @@ Operaciones de blender-steroids dentro de Blender (bpy).
 Las mismas funciones las usa el servidor en vivo (server.py, con Blender abierto) y el modo sin
 interfaz (headless.py, con `blender -b`). Cada operación recibe un dict y devuelve un dict JSON.
 """
+import bisect
 import bpy
 import bmesh
 import contextlib
@@ -1564,6 +1565,15 @@ def _apply_motion(a, warnings):
     ms = [dict(x) for x in (a['motion'] if isinstance(a['motion'], list) else [a['motion']])]
     if not ms:
         raise ValueError('motion vacío')
+    # un golpe cae casi siempre entre dos fotogramas: lleva su propia clave, en su instante, para que la curva (y el
+    # desenfoque de movimiento) llegue de verdad al piso
+    golpes = sorted(h for m in ms for h in dynamics.hits(m))
+    if all(m.get('kind') in dynamics.EXACTOS + ('oscillate',) for m in ms):
+        for t, _ in golpes:
+            i = bisect.bisect_left(times, t)
+            if 0 < i < len(times) and min(t - times[i - 1], times[i] - t) > 0.05 / fps:
+                times.insert(i, t)
+                frames.insert(i, f0 + t * fps)
     vals, infos, avisos = [0.0] * len(times), [], []
     for m in ms:
         error, aviso = dynamics.aliasing(dynamics.natural_frequency(m), fps)
@@ -1581,15 +1591,22 @@ def _apply_motion(a, warnings):
             s.frame_set(antes)
             dt = 1 / fps
             accel = [(pos[i + 1] - 2 * pos[i] + pos[i - 1]) / (dt * dt) for i in range(1, len(pos) - 1)]
-        v, inf = dynamics.simulate(m, times, accel)
+        dados = None
+        if m.get('kind') == 'knock':
+            registro = json.loads(_obj(m.get('leader') or '').get('bs_motion', '{}'))
+            dados = sorted(((f - f0) / fps, v) for r in registro.values() for f, v in r.get('hits', []))
+            if not dados:
+                raise ValueError('knock: «%s» no golpea nada. Tiene que llevar un motion fall, rock o snap, y ir antes '
+                                 'en animation' % m.get('leader'))
+        v, inf = dynamics.simulate(m, times, accel, dados, lift=path == 'location')
         vals = [x + y for x, y in zip(vals, v)]
         infos.append(inf)
-        if aviso:
+        for aviso in ([aviso] if aviso else []) + inf['warnings']:
             avisos.append(aviso)
             warnings.append('«%s» %s: %s' % (o.name, canal, aviso))
     simulado = any(x['mode'] == 'ode_simulated' for x in infos)
-    info = {'kind': '+'.join(m.get('kind', '?') for m in ms), 'mode': 'ode_simulated' if simulado else 'kinematic',
-            'frames': len(vals), 'maxAbs': round(max(abs(v) for v in vals), 6), 'warnings': avisos,
+    info = {'kind': '+'.join(m.get('kind', '?') for m in ms), 'mode': 'ode_simulated' if simulado else
+            'ode_exact' if any(x['mode'] == 'ode_exact' for x in infos) else 'kinematic', 'frames': f1 - f0 + 1, 'maxAbs': round(max(abs(v) for v in vals), 6), 'warnings': avisos,
             'elapsedMs': round(sum(x['elapsedMs'] for x in infos), 1)}
     if simulado:
         info['substeps'] = sum(x.get('substeps', 0) for x in infos)
@@ -1629,6 +1646,9 @@ def _apply_motion(a, warnings):
     registro = json.loads(o.get('bs_motion', '{}'))
     registro[canal] = {'kind': info['kind'], 'mode': info['mode'], 'params': ms if len(ms) > 1 else ms[0], 'base': base,
                        'frames': [f0, f1], 'fps': fps}
+    if golpes:
+        registro[canal]['hits'] = [[round(f0 + t * fps, 3), round(v, 4)] for t, v in golpes]
+        info['hits'] = registro[canal]['hits'][:12]
     o['bs_motion'] = json.dumps(registro, ensure_ascii=False)
     return dict(info, object=o.name, channel=canal, frameRange=[f0, f1], fps=fps)
 

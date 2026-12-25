@@ -212,6 +212,56 @@ def choques():
     check('check --animation --frames: antes de llegar no hay choque', r.get('ok') and r['moves'] and r['collisions'] == [], r)
 
 
+def caidas():
+    """El ejemplo de caídas, medido en las mallas: nada atraviesa la mesa, todo termina en su sitio, y la curva toca
+    el piso en el instante del golpe."""
+    f = ruta('caidas.blend')
+    r = cli('build', '--file', f, '--spec', os.path.join(EJEMPLOS, 'caidas.json'), '--save', f)
+    mov = {(m['object'], m['channel']): m for m in r.get('motions') or []}
+    pelota = mov.get(('Pelota', 'location[z]'), {}).get('hits') or [[0, 0]]
+    tarda = math.sqrt(2 * 0.45 / 9.81)
+    check('caídas: el ejemplo se arma sin avisos y da el fotograma y la fuerza del golpe', r.get('ok') and not r.get('warnings')
+          and cerca(pelota[0][0], 1 + 30 * tarda, 0.01) and cerca(pelota[0][1], 9.81 * tarda, 0.001), [r.get('error'), r.get('warnings'), pelota])
+    m = cli('exec', '--file', f, '--script', script('caidas.py', '''
+import numpy as np
+s, r = bpy.context.scene, {}
+def bajo(n):
+    e = bpy.data.objects[n].evaluated_get(bpy.context.evaluated_depsgraph_get())
+    return min((e.matrix_world @ v.co).z for v in e.data.vertices)
+ps = {n: [] for n in ('Pelota', 'Plato', 'Tapa')}
+giro, libro = [], []
+for f in range(1, 121):
+    s.frame_set(f)
+    for n in ps:
+        ps[n].append(bajo(n))
+    giro.append(bpy.data.objects['Taza'].rotation_euler.x)
+    libro.append(bpy.data.objects['Libro'].matrix_world.translation.y)
+ps['Tapa'] = ps['Tapa'][53:]              # abierta, su canto queda detrás del cofre; cerrada no se hunde en él
+r['min'], r['fin'] = {n: min(v) for n, v in ps.items()}, {n: v[-1] for n, v in ps.items()}
+r['taza'] = [max(map(abs, giro[:53])), max(map(abs, giro[53:])), abs(giro[-1])]
+r['libro'] = [libro[0], libro[-1]]
+s.frame_set(int(%r), subframe=%r)
+r['golpe'] = bajo('Pelota')
+result = r
+''' % (pelota[0][0], pelota[0][0] % 1))).get('result') or {}
+    fin, mini = m.get('fin') or {}, m.get('min') or {}
+    check('caídas: nada atraviesa la mesa y todo queda apoyado', mini and mini['Pelota'] > -1e-3 and mini['Plato'] > -1e-3
+          and mini['Tapa'] > 0.1209 and abs(fin['Pelota']) < 1e-3 and abs(fin['Plato']) < 1e-3, m)
+    check('caídas: la curva llega a la mesa en el instante del golpe', abs(m.get('golpe', 9)) < 1e-3, m.get('golpe'))
+    check('caídas: la taza tiembla con el portazo, no antes, y se calma', m.get('taza') and m['taza'][0] == 0
+          and m['taza'][1] > 0.005 and m['taza'][2] < 0.0005, m.get('taza'))
+    check('caídas: el libro se desliza y frena en su sitio', m.get('libro') and cerca(m['libro'][1], 0.12, 1e-4)
+          and cerca(m['libro'][0], 0.12 + 1.1 ** 2 / (2 * 0.35 * 9.81), 1e-3), m.get('libro'))
+    r = cli('check', '--file', f, '--animation')
+    malos = [c for c in r.get('collisions') or [] if not c['joined']]
+    check('caídas: en el ejemplo nada se atraviesa', r.get('ok') and not malos, r.get('error') or malos)
+    n = script('caidas_n.py', "result = [len(k.keyframe_points) for o in bpy.data.objects if o.animation_data "
+                              "for k in ops._fcurve_bag(o).fcurves]")
+    antes = cli('exec', '--file', f, '--script', n).get('result')
+    cli('build', '--file', f, '--spec', os.path.join(EJEMPLOS, 'caidas.json'), '--save', f)
+    check('caídas: repetir build no suma claves', antes and antes == cli('exec', '--file', f, '--script', n).get('result'), antes)
+
+
 SUPERFICIES = ('plaster', 'wood', 'cloth', 'leather', 'ceramic', 'enamel', 'brass', 'metal', 'stone')
 
 # planos vistos desde arriba sin perspectiva, con sol: lo que cambia dentro de cada uno es del material
@@ -412,4 +462,4 @@ def lectura():
     check('argumentos que faltan: error en JSON con el uso', not r.get('ok') and r.get('usage'), r)
 
 
-correr((renders, ajuste, lectura, animacion, caminata, choques, superficies, tipos, contornos, armado))
+correr((renders, ajuste, lectura, animacion, caminata, choques, caidas, superficies, tipos, contornos, armado))

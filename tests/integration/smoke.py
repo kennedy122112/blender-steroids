@@ -40,7 +40,7 @@ fps = s.render.fps / s.render.fps_base
 
 def base():
     # 1. los ejemplos construyen sin errores
-    for ej in ('mesa-con-taza', 'pip-farolero', 'siluetas', 'libelula', 'pendulo-y-resorte', 'mesa-gastada'):
+    for ej in ('mesa-con-taza', 'pip-farolero', 'siluetas', 'libelula', 'pendulo-y-resorte', 'mesa-gastada', 'caidas'):
         r = cli('build', '--file', ruta(ej + '.blend'), '--spec', os.path.join(REPO, 'examples', ej + '.json'))
         check('build ' + ej, r.get('ok'), r.get('error'))
 
