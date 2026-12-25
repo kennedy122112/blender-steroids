@@ -212,6 +212,120 @@ def choques():
     check('check --animation --frames: antes de llegar no hay choque', r.get('ok') and r['moves'] and r['collisions'] == [], r)
 
 
+SUPERFICIES = ('plaster', 'wood', 'cloth', 'leather', 'ceramic', 'enamel', 'brass', 'metal', 'stone')
+
+# planos vistos desde arriba sin perspectiva, con sol: lo que cambia dentro de cada uno es del material
+DESDE_ARRIBA = '''
+import numpy as np
+def foto(nombre, cols, filas, lado, px=48, muestras=12):
+    s = bpy.context.scene
+    ops._set_engine(s, 'cycles')
+    s.cycles.samples, s.cycles.use_denoising = muestras, False
+    s.view_settings.view_transform = 'Standard'
+    c = bpy.data.objects.new('c', bpy.data.cameras.new('c'))
+    s.collection.objects.link(c)
+    c.data.type, c.data.ortho_scale = 'ORTHO', lado * max(cols, filas)
+    c.location = (lado * (cols - 1) / 2, lado * (filas - 1) / 2, 0.6)
+    s.camera = c
+    s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = px * cols, px * filas, 100
+    s.render.image_settings.file_format, s.render.filepath = 'PNG', nombre
+    bpy.ops.render.render(write_still=True)
+    im = bpy.data.images.load(nombre)
+    a = np.array(im.pixels).reshape(px * filas, px * cols, 4)[..., :3]
+    m = px // 6                                        # sin los bordes
+    return [[a[f * px + m:(f + 1) * px - m, k * px + m:(k + 1) * px - m] for k in range(cols)] for f in range(filas)]
+'''
+
+
+def superficies():
+    """Materiales con `surface`: cada uno varía de verdad en la imagen, no se estira ni resbala, y se puede cambiar,
+    repetir, quitar y exportar."""
+    f = ruta('superficies.blend')
+    nombres = SUPERFICIES + ('liso',)
+    sol = {'name': 'Sol', 'type': 'light', 'light': 'sun', 'energy': 3, 'rotation': [35, 10, 0]}
+    datos = {'removeDefaults': True, 'scene': {'world': {'color': '#808080', 'strength': 0.6}},
+             'materials': [{'name': n, 'surface': n} for n in SUPERFICIES] + [{'name': 'liso', 'color': '#b98a58', 'roughness': 0.5}],
+             'objects': [sol] + [{'name': 'P_' + n, 'type': 'plane', 'size': 0.2, 'location': [0.2 * (i % 5), 0.2 * (i // 5), 0],
+                                  'material': n} for i, n in enumerate(nombres)]}
+    r = cli('build', '--file', f, '--spec', spec('superficies.json', datos), '--save', f)
+    check('surface: construye las nueve sin avisos', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
+    v = cli('exec', '--file', f, '--script', script('sup_foto.py', DESDE_ARRIBA + '''
+t = foto(%r, 5, 2, 0.2)
+result = [[float(x.mean((0, 1)).max()), float((x - x.mean((0, 1))).std())] for fila in t for x in fila]
+''' % ruta('superficies.png'))).get('result') or []
+    d = dict(zip(nombres, v))
+    check('surface: las nueve varían en la imagen más que un color liso', v and all(d[n][1] > 1.3 * d['liso'][1] and d[n][0] > 0.05
+          for n in SUPERFICIES), d)
+
+    contar = script('sup_contar.py', '''
+result = {m.name: [len(m.node_tree.nodes), ops._mat_info(m)] for m in bpy.data.materials}
+''')
+    antes = cli('exec', '--file', f, '--script', contar).get('result') or {}
+    cli('build', '--file', f, '--spec', ruta('superficies.json'), '--save', f)
+    otra = cli('exec', '--file', f, '--script', contar).get('result') or {}
+    check('surface: repetir build deja los mismos nodos', antes and antes == otra, [antes, otra])
+    r = cli('build', '--file', f, '--spec', spec('sup_cambia.json', {'materials': [
+        {'name': 'wood', 'color': '#3f6f8f'}, {'name': 'brass', 'surface': None}, {'name': 'stone', 'surface': {'type': 'stone', 'wear': 0}}]}),
+        '--save', f)
+    otra = cli('exec', '--file', f, '--script', contar).get('result') or {}
+    check('surface: cambiar solo el color conserva la madera, y null la quita', r.get('ok') and otra
+          and otra['wood'][0] == antes['wood'][0] and otra['wood'][1]['color'] == '#3f6f8f' and otra['wood'][1]['surface'] == {'type': 'wood'}
+          and otra['brass'][0] == 2 and 'surface' not in otra['brass'][1] and otra['brass'][1]['metallic'] == 1, [r, otra])
+
+    # el mismo punto de la misma madera: suelta, agrandada con scale y movida por un modificador (como un esqueleto)
+    iguales = cli('exec', '--file', ruta('sup_iguales.blend'), '--script', script('sup_iguales.py', DESDE_ARRIBA + '''
+from blender_steroids import superficies
+ops.op_build({'materials': [{'name': 'M', 'surface': 'wood'}], 'objects': [%s,
+    {'name': 'Uno', 'type': 'plane', 'size': 0.2, 'material': 'M'},
+    {'name': 'Escalada', 'type': 'plane', 'size': 0.05, 'scale': 4, 'location': [0.2, 0, 0], 'material': 'M'},
+    {'name': 'Movida', 'type': 'plane', 'size': 0.2, 'location': [0.4, 0.5, 0], 'material': 'M'},
+    {'name': 'Otra', 'type': 'plane', 'size': 0.2, 'location': [0.6, 0, 0], 'material': 'M'}]})
+o = bpy.data.objects['Movida']
+o.add_rest_position_attribute, o[superficies.REPOSO] = True, 1.0
+m = o.modifiers.new('mueve', 'DISPLACE')
+m.direction, m.strength, m.mid_level = 'Y', -0.5, 0.0
+nt = bpy.data.materials['M'].node_tree
+azar = next(n for n in nt.nodes if n.type == 'OBJECT_INFO')
+otro = next(l.to_node for l in nt.links if l.from_node == azar)
+for l in [l for l in nt.links if l.from_node == azar]:
+    nt.links.remove(l)
+otro.inputs[0].default_value = 0.3
+a, b, c, d = foto(%r, 4, 1, 0.2, 64, 48)[0]
+nt.links.new(azar.outputs['Random'], otro.inputs[0])
+e = foto(%r, 4, 1, 0.2, 64, 48)[0]
+dif = lambda p, q: float(abs(p - q).mean())
+result = [dif(a, b), dif(a, c), dif(a, d), dif(e[0], e[3])]
+''' % (sol, ruta('sup_iguales.png'), ruta('sup_azar.png')))).get('result') or [9, 9, 9, 0]
+    check('surface: no se estira con scale ni resbala al deformar la pieza', max(iguales[:3]) < 0.4 * iguales[3], iguales)
+    check('surface: dos objetos iguales no llevan la misma veta', iguales[3] > 0.02, iguales)
+
+    import json
+    import struct
+    r = cli('export', '--file', f, '--path', ruta('superficies.glb'))
+    with open(ruta('superficies.glb'), 'rb') as g:
+        b = g.read()
+    j = json.loads(b[20:20 + struct.unpack('<I', b[12:16])[0]])
+    pbr = next((m['pbrMetallicRoughness'] for m in j['materials'] if m['name'] == 'wood'), {})
+    lineal = [((c / 255 + 0.055) / 1.055) ** 2.4 for c in (0x3f, 0x6f, 0x8f)]
+    check('surface: el GLB lleva el color y la rugosidad de base, y lo avisa', any('wood' in w for w in r.get('warnings') or [])
+          and all(cerca(x, y) for x, y in zip(pbr.get('baseColorFactor', [0] * 4), lineal)) and cerca(pbr.get('roughnessFactor'), 0.5), [r, pbr])
+    r = cli('exec', '--file', f, '--script', script('sup_exporta.py', '''
+n = lambda: {m.name: len(m.node_tree.nodes) for m in bpy.data.materials}
+antes = n()
+ops.op_export({'path': %r})
+result = [antes == n(), max(antes.values())]
+''' % ruta('sup_exec.glb')))
+    check('surface: exportar desde un script no le quita nada a la escena', r.get('result', [0])[0] and r['result'][1] > 20, r)
+    r = cli('exec', '--file', f, '--script', script('sup_muestras.py', '''
+s, result = bpy.context.scene, []
+for motor in ('eevee', 'cycles'):
+    ops._set_engine(s, motor)
+    ops._muestras(s, 7)
+    result.append(s.eevee.taa_render_samples if motor == 'eevee' else s.cycles.samples)
+'''))
+    check('render --samples vale en EEVEE y en Cycles', r.get('result') == [7, 7], r)
+
+
 def escena_foto(nombre):
     s = spec(nombre + '.json', {'removeDefaults': True, 'scene': {'resolution': [320, 180], 'frames': [1, 3]},
                            'materials': [{'name': 'Rojo', 'color': '#ff0000'}], 'objects': [
@@ -298,4 +412,4 @@ def lectura():
     check('argumentos que faltan: error en JSON con el uso', not r.get('ok') and r.get('usage'), r)
 
 
-correr((renders, ajuste, lectura, animacion, caminata, choques, tipos, contornos, armado))
+correr((renders, ajuste, lectura, animacion, caminata, choques, superficies, tipos, contornos, armado))

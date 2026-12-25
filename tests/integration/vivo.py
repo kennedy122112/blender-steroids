@@ -85,9 +85,19 @@ def crudo(texto):
     return d
 
 
+class SeCerro(Exception):
+    pass
+
+
+def sigue_abierto():
+    if blender.poll() is not None:
+        raise SeCerro('la ventana de Blender de la prueba se cerró (código %s): repite la prueba sin cerrarla' % blender.poll())
+
+
 def conexion():
     r = cli('status')
     check('vivo: status ve el puente', r.get('bridge') is True, r)
+    sigue_abierto()                          # sin él, launch abriría otro Blender que nadie cierra
     r = cli('launch')
     check('vivo: launch no abre otro si ya hay uno', r.get('ok') and r.get('already'), r)
     r = build({'removeDefaults': True, 'objects': [
@@ -244,7 +254,11 @@ with open(ruta('vivo_consola.txt'), 'wb') as consola:
                 time.sleep(0.5)
         for grupo in (conexion, seguridad, vuelta_atras, archivos, esqueleto, sin_deshacer):
             try:
+                sigue_abierto()
                 grupo()
+            except SeCerro as e:
+                fallas.append({grupo.__name__: str(e)})
+                break
             except Exception as e:
                 fallas.append({grupo.__name__: '%s: %s' % (type(e).__name__, e)})
         check('vivo: Blender sigue abierto al final', blender.poll() is None, blender.poll())

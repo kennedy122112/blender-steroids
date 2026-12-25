@@ -16,7 +16,7 @@ import traceback
 from mathutils import Euler, Matrix, Vector
 from mathutils.geometry import tessellate_polygon
 
-from . import formato, mascaras, validar, vistas
+from . import formato, mascaras, superficies, validar, vistas
 from .formato import color, hexcolor, r3, srgb, vec3
 
 # ----------------------------------------------------------------------------------- utilidades
@@ -102,6 +102,8 @@ def _mat_info(m):
         if es:
             d['emission'] = hexcolor(p.inputs['Emission Color'].default_value)
             d['emissionStrength'] = round(es, 3)
+        if 'bs_surface' in m:
+            d['surface'] = json.loads(m['bs_surface'])['surface']
         tex = [n.image.filepath for n in m.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image]
         if tex:
             d['textures'] = tex
@@ -1133,6 +1135,7 @@ def build_material(spec, base_dir):
             tex.location = (p.location.x - 320, p.location.y)
         tex.image = bpy.data.images.load(path, check_existing=True)
         nt.links.new(tex.outputs['Color'], p.inputs['Base Color'])
+    superficies.aplicar(m, p, spec)
     return m, created
 
 
@@ -2091,6 +2094,14 @@ def _retro_file(path, out_path, bits=5, scale=4, dither=True):
     bpy.data.images.remove(out)
 
 
+def _muestras(s, n):
+    """La calidad del render con el motor de la escena (Workbench no tiene muestras)."""
+    if s.render.engine == 'CYCLES':
+        s.cycles.samples = n
+    elif s.render.engine.startswith('BLENDER_EEVEE'):            # en 4.2 se llama BLENDER_EEVEE_NEXT
+        s.eevee.taa_render_samples = n
+
+
 def op_render(args):
     s = _scene()
     path = os.path.abspath(args['path'])
@@ -2104,10 +2115,7 @@ def op_render(args):
             sh.light, sh.color_type = 'STUDIO', 'MATERIAL'
             sh.show_shadows = sh.show_cavity = True
     if args.get('samples'):
-        if s.render.engine == 'CYCLES':
-            s.cycles.samples = int(args['samples'])
-        elif s.render.engine == 'BLENDER_EEVEE':
-            s.eevee.taa_render_samples = int(args['samples'])
+        _muestras(s, int(args['samples']))
     if args.get('resolution'):
         s.render.resolution_x, s.render.resolution_y = (int(x) for x in args['resolution'])
     if args.get('percentage'):
@@ -3091,22 +3099,35 @@ def op_export(args):
         missing = [n for n in names if n not in bpy.data.objects]
         if missing:
             raise KeyError('No existen: %s' % ', '.join(missing))
-    if ext in ('.glb', '.gltf'):
-        bpy.ops.export_scene.gltf(filepath=path, export_format='GLB' if ext == '.glb' else 'GLTF_SEPARATE',
-                                  use_selection=sel, export_apply=True)
-    elif ext == '.fbx':
-        bpy.ops.export_scene.fbx(filepath=path, use_selection=sel, apply_scale_options='FBX_SCALE_ALL')
-    elif ext == '.obj':
-        bpy.ops.wm.obj_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
-    elif ext == '.stl':
-        bpy.ops.wm.stl_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
-    elif ext == '.ply':
-        bpy.ops.wm.ply_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
-    elif ext in ('.usd', '.usdc', '.usda', '.usdz'):
-        bpy.ops.wm.usd_export(filepath=path, selected_objects_only=sel)
-    else:
-        raise ValueError('Formato no soportado: %s (glb, gltf, fbx, obj, stl, ply, usd)' % ext)
-    return {'exported': path, 'bytes': os.path.getsize(path) if os.path.exists(path) else None}
+    # los nodos de `surface` no caben en ningún formato de intercambio: va el color, la rugosidad y el metálico de
+    # base, y al terminar se rehacen
+    lisos = [m for m in bpy.data.materials if 'bs_surface' in m and m.users > int(m.use_fake_user)] if ext != '.stl' else []
+    for m in lisos:
+        superficies.quitar(m)
+    try:
+        if ext in ('.glb', '.gltf'):
+            bpy.ops.export_scene.gltf(filepath=path, export_format='GLB' if ext == '.glb' else 'GLTF_SEPARATE',
+                                      use_selection=sel, export_apply=True)
+        elif ext == '.fbx':
+            bpy.ops.export_scene.fbx(filepath=path, use_selection=sel, apply_scale_options='FBX_SCALE_ALL')
+        elif ext == '.obj':
+            bpy.ops.wm.obj_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
+        elif ext == '.stl':
+            bpy.ops.wm.stl_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
+        elif ext == '.ply':
+            bpy.ops.wm.ply_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
+        elif ext in ('.usd', '.usdc', '.usda', '.usdz'):
+            bpy.ops.wm.usd_export(filepath=path, selected_objects_only=sel)
+        else:
+            raise ValueError('Formato no soportado: %s (glb, gltf, fbx, obj, stl, ply, usd)' % ext)
+    finally:
+        for m in lisos:
+            superficies.aplicar(m, _principled(m), {})
+    res = {'exported': path, 'bytes': os.path.getsize(path) if os.path.exists(path) else None}
+    if lisos:
+        res['warnings'] = ['Los materiales con surface van lisos en el archivo exportado (color, rugosidad y metálico de base): '
+                           '%s' % ', '.join(m.name for m in lisos)]
+    return res
 
 
 # ----------------------------------------------------------------------------------- despacho

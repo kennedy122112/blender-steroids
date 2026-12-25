@@ -7,10 +7,11 @@ falta, un ejemplo o el smoke que la use dará un aviso y la prueba lo dirá."""
 import difflib
 
 try:
-    from . import dynamics, formato
+    from . import dynamics, formato, superficies
 except ImportError:              # fuera del add-on (los tests) se carga suelto
     import dynamics
     import formato
+    import superficies
 
 
 def _k(s):
@@ -21,7 +22,7 @@ SPEC = _k('removeDefaults scene materials collections objects animation delete s
 ESCENA = _k('engine resolution percentage fps frames samples transparent viewTransform look unitScale world')
 MUNDO = _k('color strength hdri')
 MATERIAL = _k('name color metallic roughness ior alpha transmission emission emissionStrength coat sheen '
-              'subsurface specular texture maps textureScale pixels')
+              'subsurface specular texture maps textureScale pixels surface')
 MAPAS = _k('color roughness metallic ao normal')
 PIXELES = _k('rows palette plane axes repeat')
 COLECCION = _k('name parent')
@@ -151,6 +152,26 @@ class _Revision:
                     self.imagen(m['maps'][k], donde)
         if m.get('pixels'):
             self.dic(m['pixels'], donde + ' pixels', PIXELES, ('rows', 'palette'))
+        if m.get('surface'):
+            self.superficie(m, donde)
+
+    def superficie(self, m, donde):
+        v, en = m['surface'], donde + ' surface'
+        o = {'type': v} if isinstance(v, str) else v
+        if not self.dic(o, en, superficies.CLAVES, ('type',)):
+            return
+        if o['type'] not in superficies.TIPOS:
+            self.error(en, 'no hay una superficie «%s»%s. Hay: %s' % (o['type'], parecida(o['type'], superficies.TIPOS),
+                                                                    ', '.join(superficies.TIPOS)))
+        for k, minimo in (('wear', 0), ('scale', 0.001), ('seed', None)):
+            x = o.get(k)
+            if x is not None and (isinstance(x, bool) or not isinstance(x, (int, float)) or minimo is not None and x < minimo):
+                self.error(en, '%s tiene que ser un número%s, no %r' % (k, '' if minimo is None else ' desde %g' % minimo, x))
+        if str(o.get('grain', 'x')).lower() not in superficies.VETA:
+            self.error(en, 'grain es x, y o z: hacia dónde corre la veta')
+        for k in ('maps', 'texture', 'pixels'):
+            if m.get(k):
+                self.error(donde, 'surface y %s dan los dos el color: usa uno' % k)
 
     def objeto(self, o, donde, nuevo):
         t = str(o.get('type') or ('cube' if nuevo else '')).lower()
