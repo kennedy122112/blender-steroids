@@ -7,7 +7,7 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 from . import esqueleto as E
-from . import choques, ops, validar
+from . import choques, ops, superficies, validar
 
 MODIFICADOR = 'bs_rig'
 
@@ -119,7 +119,9 @@ def _soltar(o):
     mw = o.matrix_world.copy()
     o.parent = None
     o.matrix_world = mw
-    for k in ('bs_rig_pieza', 'bs_rig_grupos', 'bs_rig_ejes'):
+    if superficies.REPOSO in o:
+        o.add_rest_position_attribute = False
+    for k in ('bs_rig_pieza', 'bs_rig_grupos', 'bs_rig_ejes', superficies.REPOSO):
         if k in o:
             del o[k]
 
@@ -167,6 +169,9 @@ def _blanda(o, arm, esq, cadena, avisos):
     m.object = arm
     m.use_vertex_groups, m.use_bone_envelopes = True, False
     o['bs_rig_grupos'] = json.dumps(propios)
+    # el patrón de un material con surface se lee en la forma de reposo: no resbala al doblar la pieza
+    o.add_rest_position_attribute = True
+    o[superficies.REPOSO] = 1.0
 
 
 def _usados(o):

@@ -232,6 +232,7 @@ Lee la que toque **antes** de usarla: cada una tiene sus parámetros, sus trampa
 | Lo que oscila, rebota, cuelga o sigue a otro (`motion`) y ciclos de caminata (`blender-cli walk`) | [references/movimiento.md](references/movimiento.md) |
 | Personajes de dos piernas con esqueleto: codos y rodillas que se doblan, poses, saludar, agacharse, caminar, clips para un juego (`blender-cli rig`) | [references/esqueleto.md](references/esqueleto.md) |
 | Look low-poly / pixel art de 32 bits | [references/retro.md](references/retro.md) |
+| Que un material parezca de verdad: madera, tela, cuero, cerámica, esmalte, latón, metal, piedra y yeso con veta, relieve y desgaste (`surface`), sin descargar nada | [references/superficies.md](references/superficies.md) |
 | Importar modelos, HDRI y texturas de Poly Haven, materiales con mapas | [references/recursos.md](references/recursos.md) |
 
 ## Cómo modelar bien con primitivas
