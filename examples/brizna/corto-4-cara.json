@@ -1,0 +1,24 @@
+{
+  "name": "CaraBrizna",
+  "head": "Cabeza",
+  "eyes": ["OjoI", "OjoD"],
+  "highlights": ["BrilloI", "BrilloD"],
+  "mouth": "Sonrisa",
+  "brows": true,
+  "play": [
+    { "frame": 1, "expression": "happy", "amount": 0.6, "blend": 0 },
+    { "frame": 95, "expression": "scared", "blend": 3 },
+    { "frame": 116, "expression": "worried", "blend": 8 },
+    { "frame": 146, "expression": "thinking", "blend": 8 },
+    { "frame": 164, "expression": "happy", "blend": 7 },
+    { "frame": 190, "expression": "laugh", "blend": 5 },
+    { "frame": 218, "expression": "happy", "blend": 6 }
+  ],
+  "look": [
+    { "frame": 95, "at": "Tapa", "blend": 3 },
+    { "frame": 166, "at": "camera", "blend": 5 }
+  ],
+  "blink": {
+    "seed": 4
+  }
+}

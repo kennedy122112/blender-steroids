@@ -33,4 +33,4 @@ distancia a los que lo ve la cámara. Los sonidos se fabrican (no son grabacione
 - **Con el video**, si hay ffmpeg: `ffmpeg -framerate 24 -i toma_%04d.png -i toma.wav -pix_fmt yuv420p -c:a aac -b:a 192k toma.mp4`.
   Los fps tienen que ser los de la escena y los fotogramas, los mismos que los del sonido.
 - No hace música ni voces.
-- **Ejemplo**: `examples/brizna/corto-4-sonido.json`, después de los otros tres pasos del corto.
+- **Ejemplo**: `examples/brizna/corto-5-sonido.json`, después de los otros cuatro pasos del corto.

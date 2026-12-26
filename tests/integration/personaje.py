@@ -331,4 +331,104 @@ result = {'pies': result, 'n': len(t), 'hueco': t[abs(t[:, 2] - 0.7) < 0.045].me
     check('exporta FBX', r.get('ok') and (r.get('bytes') or 0) > 10000, r)
 
 
-correr((ejemplo, casos))
+CARA = MALLAS + '''
+from mathutils.bvhtree import BVHTree
+cab, partes = bpy.data.objects['Cabeza'], [o for o in bpy.data.objects if 'bs_cara' in o]
+def arbol():
+    e = cab.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    me = e.to_mesh()
+    t = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
+    e.to_mesh_clear()
+    return t
+def en_la_cabeza(o):
+    m = np.array(cab.matrix_world.inverted())
+    return puntos(o.name) @ m[:3, :3].T + m[:3, 3]
+piel, r = arbol(), {'sobre': [], 'ojos': [], 'cierra': [], 'viaje': []}
+n = 175                                              # los puntos de una rejilla: el primer ojo
+for f in range(s.frame_start, s.frame_end + 1):
+    s.frame_set(f)
+    for o in partes:
+        p = en_la_cabeza(o)
+        cs = p[np.array([c.vertices for c in o.data.polygons])].mean(1)
+        r['sobre'].append(min((Vector(c) - q).dot(u) for c in cs for q, u, _, _ in [piel.find_nearest(Vector(c))]))
+        if o.name.endswith('Ojos'):
+            r['ojos'].append(p[:n].mean(0).tolist())
+            r['cierra'].append(float(np.ptp(p[:n, 2])))
+    r['viaje'].append(float(puntos(partes[0].name)[:, 1].mean()))
+r['sobre'] = min(r['sobre'])
+r['boca'] = {o.name: [k.name for k in o.data.shape_keys.key_blocks] for o in partes}
+r['n'] = [len(bpy.data.objects), len(bpy.data.actions), len(bpy.data.meshes), len(bpy.data.materials)]
+r['lado'] = 1 if r['ojos'][0][0] > 0 else -1
+result = r
+'''
+
+
+def caras():
+    """`face`: sobre un personaje con esqueleto que camina, y sobre caras hechas de otra manera."""
+    base, con = ruta('cara0.blend'), ruta('cara1.blend')
+    cli('build', '--file', base, '--spec', FIGURA)
+    with open(ESQUELETO, encoding='utf-8') as f:
+        e = json.load(f)
+    e['clips'] = [{'name': 'Caminar', 'walk': {'cycles': 2}}]
+    cli('rig', '--file', base, '--spec', spec('cara_rig.json', e), '--save', base)
+    pide = {'name': 'Cara', 'head': 'Cabeza', 'eyes': ['OjoI', 'OjoD'], 'highlights': ['BrilloI', 'BrilloD'], 'mouth': 'Sonrisa', 'brows': True,
+            'play': [{'frame': 4, 'expression': 'scared', 'blend': 3}, {'frame': 16, 'expression': 'laugh', 'blend': 5},
+                     {'frame': 28, 'expression': 'neutral', 'blend': 4}], 'blink': {'at': [40]},
+            'look': [{'frame': 30, 'at': [3, 0, 1], 'blend': 0}, {'frame': 36, 'at': None, 'blend': 0}]}
+    r = cli('face', '--file', base, '--spec', spec('cara.json', pide), '--save', con)
+    check('cara: se arma con las piezas que ya había', r.get('ok') and r['eyes'] == 2 and r['objects'] == ['CaraOjos', 'CaraBoca']
+          and not r.get('warnings'), r)
+    if not r.get('ok'):
+        return
+    with ThreadPoolExecutor(3) as ex:
+        m, antes, dos = (ex.submit(*t) for t in ((leer, con, 'cara.py', CARA), (leer, base, 'cara_antes.py', MALLAS + 'result = cajas(reposo())'),
+                                                 (otra, con, pide)))
+        m, antes, dos = m.result(), antes.result(), dos.result()
+    ojo = antes.get('OjoI' if m.get('lado') == 1 else 'OjoD') or [9] * 6
+    check('cara: nada se hunde en la piel, tampoco a mitad de un gesto', m.get('sobre', 0) > 5e-4, m.get('sobre'))
+    alto = m.get('cierra') or [0] * 48
+    check('cara: en neutral el ojo mide lo mismo que el original', cerca(alto[0], ojo[5] - ojo[2], 0.0015), [alto[0], ojo])
+    check('cara: se asusta, ríe, parpadea y vuelve', alto[7] > 1.15 * alto[0] and alto[22] < 0.5 * alto[0] and cerca(alto[33], alto[0], 1e-4)
+          and alto[39] < 0.35 * alto[0] and cerca(alto[-1], alto[0], 1e-4), [round(x / max(alto[0], 1e-9), 2) for x in alto])
+    check('cara: mira hacia donde está la cosa, y vuelve al frente', m['ojos'][31][0] > m['ojos'][0][0] + 0.006
+          and cerca(m['ojos'][36][0], m['ojos'][0][0], 1e-4), [m['ojos'][i] for i in (0, 31, 36)])
+    check('cara: va con la cabeza al caminar', m['viaje'][0] - m['viaje'][-1] > 0.7, [m['viaje'][0], m['viaje'][-1]])
+    check('cara: repetir no duplica nada, y queda en el mismo sitio', dos.get('n') == m['n'] and max(
+        abs(a - b) for p, q in zip(m['ojos'], dos['ojos']) for a, b in zip(p, q)) < 1e-4, [m['n'], dos.get('n')])
+    for ext in ('.glb', '.fbx'):
+        p, otro = ruta('cara' + ext), ruta('cara_%s.blend' % ext[1:])
+        cli('export', '--file', con, '--path', p, '--objects', 'EsqueletoBrizna')
+        r = cli('import', '--file', otro, '--path', p)
+        v = leer(otro, 'cara_%s.py' % ext[1:], """
+result = {o.name.split('.')[0]: [sorted(k.name for k in o.data.shape_keys.key_blocks[1:]),
+          bool(o.data.shape_keys.animation_data)] for o in bpy.data.objects if o.type == 'MESH' and o.data.shape_keys}
+""")
+        esta = v.get('CaraOjos') or [[], False]
+        check('cara: el %s lleva las expresiones y su animación' % ext, r.get('ok') and {'scared', 'laugh', 'blink', 'look_left'} <= set(esta[0])
+              and esta[1], [r.get('error'), v])
+    # los dos ojos en un solo objeto, y sin nada más
+    f = ruta('nico.blend')
+    cli('build', '--file', f, '--spec', os.path.join(EJEMPLOS, 'nico.json'))
+    r = cli('face', '--file', f, '--spec', spec('nico_cara.json', {'head': 'Cuerpo', 'eyes': 'Ojos', 'play': [{'frame': 1, 'expression': 'happy'}]}))
+    check('cara: dos ojos en un solo objeto', r.get('ok') and r['eyes'] == 2 and r['objects'] == ['CaraCuerpoOjos'], r)
+    f = ruta('pip.blend')
+    cli('build', '--file', f, '--spec', os.path.join(EJEMPLOS, 'pip-farolero.json'))
+    r = cli('face', '--file', f, '--spec', spec('pip_cara.json', {'head': 'Cabeza', 'eyes': ['OjoI', 'OjoD'], 'highlights': ['BrilloI', 'BrilloD'],
+                                                                 'brows': True, 'play': [{'frame': 1, 'expression': 'sad', 'blend': 0}]}))
+    check('cara: otro personaje, sin esqueleto', r.get('ok') and r['eyes'] == 2, r)
+    r = cli('face', '--file', base, '--spec', spec('cara_mal.json', {'head': 'Cabeza', 'eyes': ['OjoX'], 'play': [{'frame': 1, 'expression': 'hapy'}]}))
+    check('cara: un spec malo lo dice y no toca nada', not r['ok'] and r.get('sceneChanged') is False and '¿happy?' in r['error'], r)
+
+
+def otra(con, pide):
+    """Repetir `build` del personaje y `face`: la cara queda igual. Y si un ojo cambia de sitio, se avisa."""
+    f = shutil.copy(con, ruta('cara2.blend'))
+    r = cli('build', '--file', f, '--spec', FIGURA, '--save', f)
+    check('cara: repetir build no la toca ni avisa', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
+    r = cli('build', '--file', f, '--spec', spec('cara_ojo.json', {'objects': [{'name': 'OjoI', 'scale': [1.5, 1, 1]}]}))
+    check('cara: si cambia una pieza de la cara, avisa', '«OjoI»' in str(r.get('warnings')) and 'face' in str(r.get('warnings')), r)
+    cli('face', '--file', f, '--spec', spec('cara2.json', pide), '--save', f)
+    return leer(f, 'cara2.py', CARA)
+
+
+correr((ejemplo, casos, caras))
