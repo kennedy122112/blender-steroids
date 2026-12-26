@@ -10,6 +10,7 @@ from . import esqueleto as E
 from . import choques, ops, superficies, validar
 
 MODIFICADOR = 'bs_rig'
+_EN_REPOSO = []                                      # lo que `en_reposo` tiene que devolver a su sitio
 
 
 def _es_rig(o):
@@ -30,13 +31,33 @@ def en_reposo():
         o.matrix_basis = Matrix()
     if antes:
         _capas().update()
+    _EN_REPOSO.append(antes)
     try:
         yield
     finally:
+        _EN_REPOSO.pop()
         for o, pose, m in antes:
             o.data.pose_position = pose
             o.matrix_basis = m
         if antes:
+            _capas().update()
+
+
+@contextlib.contextmanager
+def en_pose():
+    """Dentro de `en_reposo`, los esqueletos vuelven a moverse mientras dura: para medir por dónde pasa algo que va
+    con ellos (el guía de un `follow`)."""
+    quietos = _EN_REPOSO[-1] if _EN_REPOSO else []
+    for o, pose, m in quietos:
+        o.data.pose_position = pose
+        o.matrix_basis = m
+    try:
+        yield
+    finally:
+        for o, _, _ in quietos:
+            o.data.pose_position = 'REST'
+            o.matrix_basis = Matrix()
+        if quietos:
             _capas().update()
 
 
@@ -385,15 +406,11 @@ def _clips(arm, esq, spec, avisos):
     listos = []
     for c in spec.get('clips') or []:
         try:
-            anda = E.marcha(esq, c, suelas, _fps())
+            fotos, info, av = E.fotogramas(esq, c, spec['clips'], spec.get('poses'), suelas, _fps())
         except validar.SpecInvalido as e:            # a esta altura la escena ya cambió: no es un error de revisión
             raise ValueError(str(e))
-        if anda:
-            fotos, info = anda
-        else:
-            fotos, av = E.clip_de_poses(esq, c, spec.get('poses') or {})
+        if 'sequence' not in c:                      # lo de los clips que lleva ya se dijo en cada uno
             avisos += ['clip «%s»: %s' % (c['name'], a) for a in av]
-            info = None
         listos.append((c['name'], fotos, info))
     revision = choques.Revision(_visibles(), float(E.np.ptp([h['head'][2] for h in esq.lista] + [esq.h['head']['tail'][2]]))) \
         if listos else None                          # con las piezas todavía en reposo

@@ -16,9 +16,9 @@ EJEMPLOS = os.path.join(os.path.dirname(__file__), '..', 'examples')
 
 class Ejemplos(unittest.TestCase):
     def test_todos_tienen_el_formato(self):
-        for nombre in sorted(os.listdir(EJEMPLOS)):
-            if not nombre.endswith('.json'):
-                continue
+        nombres = [os.path.relpath(os.path.join(d, f), EJEMPLOS) for d, _, fs in os.walk(EJEMPLOS) for f in fs if f.endswith('.json')]
+        self.assertGreater(len(nombres), 10)
+        for nombre in sorted(nombres):
             with open(os.path.join(EJEMPLOS, nombre), encoding='utf-8') as f:
                 texto = f.read().replace('\r\n', '\n')
             self.assertEqual(texto, E.formatear(json.loads(texto)),

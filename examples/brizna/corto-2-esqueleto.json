@@ -1,0 +1,77 @@
+{
+  "name": "EsqueletoBrizna",
+  "collection": "Brizna",
+  "joints": {
+    "hips": [0, 0, 0.44],
+    "neck": [0, 0, 0.72],
+    "head": [0, 0, 0.77],
+    "top": [0, 0, 1.13],
+    "shoulder.L": [0.12, 0, 0.67],
+    "elbow.L": [0.205, -0.001, 0.557],
+    "wrist.L": [0.268, -0.019, 0.425],
+    "hand.L": [0.29, -0.033, 0.34],
+    "hip.L": [0.077, 0, 0.42],
+    "knee.L": [0.083, -0.006, 0.262],
+    "ankle.L": [0.085, 0, 0.1],
+    "toe.L": [0.085, -0.13, 0.03]
+  },
+  "parts": {
+    "Tunica": ["hips", "spine", "chest"],
+    "Cinto": "spine",
+    "Hebilla": "spine",
+    "Cuello": "chest",
+    "Cabeza": "head",
+    "Gorro": "head",
+    "BotaI": "foot.L",
+    "CanaBotaI": "foot.L",
+    "PiernaI": ["thigh.L", "shin.L"],
+    "HombroI": "upper_arm.L",
+    "BrazoI": ["upper_arm.L", "forearm.L"],
+    "ManoI": "hand.L",
+    "PulgarI": "hand.L",
+    "OrejaI": "head",
+    "BotaD": "foot.R",
+    "CanaBotaD": "foot.R",
+    "PiernaD": ["thigh.R", "shin.R"],
+    "HombroD": "upper_arm.R",
+    "BrazoD": ["upper_arm.R", "forearm.R"],
+    "ManoD": "hand.R",
+    "PulgarD": "hand.R",
+    "OrejaD": "head",
+    "Eje brote": "head"
+  },
+  "poses": {
+    "saludo": { "upper_arm.L": { "side": 52, "forward": 14 }, "forearm.L": { "side": 68 }, "hand.L": { "side": 8 },
+      "chest": { "side": -5 }, "head": { "side": 9, "turn": 8 }, "upper_arm.R": { "side": 4 } },
+    "saludo2": { "upper_arm.L": { "side": 52, "forward": 14 }, "forearm.L": { "side": 42 }, "hand.L": { "side": -16 },
+      "chest": { "side": -5 }, "head": { "side": 9, "turn": 8 }, "upper_arm.R": { "side": 4 } },
+    "mirar": { "hips": { "move": [0, 0, -0.02], "forward": 6 }, "chest": { "forward": 12 }, "head": { "forward": 16 },
+      "upper_arm": { "side": -3, "forward": -10 }, "forearm": { "bend": 14 } },
+    "quieto": { "upper_arm": { "side": -3 }, "forearm": { "bend": 10 } }
+  },
+  "clips": [
+    { "name": "Caminar", "walk": { "cycle": 24, "cycles": 2 } },
+    { "name": "Susto",
+      "jump": { "height": 0.13, "distance": 0.0, "crouch": 0.06, "tuck": 0.05, "armSwing": 95, "lean": 10 } },
+    { "name": "Saludar",
+      "keys": [
+        { "frame": 1, "pose": "quieto" },
+        { "frame": 11, "pose": "saludo" },
+        { "frame": 18, "pose": "saludo2" },
+        { "frame": 25, "pose": "saludo" },
+        { "frame": 32, "pose": "saludo2" },
+        { "frame": 39, "pose": "saludo" },
+        { "frame": 52, "pose": "quieto" }
+      ] },
+    { "name": "Corto",
+      "sequence": [
+        { "clip": "Caminar", "cycles": 3, "direction": [1, -0.4] },
+        { "pose": "quieto", "hold": 6 },
+        { "clip": "Susto", "blend": 3 },
+        { "pose": "mirar", "hold": 26 },
+        { "clip": "Saludar", "direction": [-0.05, -1] },
+        { "pose": "quieto", "hold": 8 }
+      ] }
+  ],
+  "active": "Corto"
+}

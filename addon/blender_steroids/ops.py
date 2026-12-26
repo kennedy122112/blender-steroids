@@ -1593,10 +1593,12 @@ def _apply_motion(a, warnings):
             ge = 'xyz'.index(str(m.get('leaderAxis', 'z')).lower())
             antes = s.frame_current
             pos = []
-            for f in range(f0 - 1, f1 + 2):
-                s.frame_set(f)
-                pos.append(guia.matrix_world.translation[ge])
-            s.frame_set(antes)
+            from . import rig
+            with rig.en_pose():                      # build deja en reposo a los personajes con esqueleto
+                for f in range(f0 - 1, f1 + 2):
+                    s.frame_set(f)
+                    pos.append(guia.matrix_world.translation[ge])
+                s.frame_set(antes)
             dt = 1 / fps
             accel = [(pos[i + 1] - 2 * pos[i] + pos[i - 1]) / (dt * dt) for i in range(1, len(pos) - 1)]
         dados = None

@@ -80,6 +80,32 @@ de un paso en metros; 0.7 de la pierna), `lift` (alza del pie), `bounce`, `sway`
   termina de pie con los brazos colgando, así que se puede pegar a otra pose.
 - Con una túnica o una falda larga, las piernas la atraviesan por dentro al correr (`joined: true`): suele quedar tapado, pero míralo.
 
+## Una toma con varios clips (`sequence`)
+Para un video: camina, se frena, salta, se da vuelta y saluda, sin cortes. Los clips siguen existiendo por separado.
+```json
+{ "name": "Corto", "sequence": [
+    { "clip": "Caminar", "cycles": 3, "direction": [1, -0.4] },
+    { "pose": "quieto", "hold": 6 },
+    "Saltar",
+    { "clip": "Saludar", "direction": [0, -1] } ] }
+```
+- Cada paso es el nombre de otro clip, o una `pose` que dura `hold` fotogramas. Empieza donde terminó el anterior, y entre
+  los dos se hace el **enlace**: el cuerpo se frena o arranca con su envión, un pie queda clavado y el otro da el paso.
+- **`direction`** [x, y]: hacia dónde mira desde ahí (`[0, -1]` es a una cámara de frente). Sin él, sigue como venía. Si tiene
+  que girar, da un paso con cada pie; más de 100°, dos veces.
+- **`blend`**: fotogramas del enlace. Solo sale 0.3 s si los pies no se mueven, 0.4 s con un paso y 0.75 s con dos; menos se ve
+  apurado (sirve para un susto). `cycles` cambia los de ese `walk` o `run`.
+- La respuesta trae `steps`: en qué fotogramas quedó cada paso, dónde y hacia dónde mira al final, y en un salto `takeoffFrame` y
+  `landingFrame`. Úsalo para lo demás: la cámara, un objeto que cae justo antes del susto, un parpadeo.
+- Ponlo en `active`: el largo de la escena pasa a ser el de la toma. `collisions` la revisa entera, también contra el escenario.
+- **Ejemplo completo**: `examples/brizna.json` y después, en orden, `corto-1-escenario.json` (`build`),
+  `corto-2-esqueleto.json` (`rig`) y `corto-3-animacion.json` (`build`), en `examples/brizna/`. La animación del escenario va
+  **después** de `rig`: necesita saber por dónde pasa el personaje.
+- Los ojos, el brillo y la boca se animan con `keys` en `scale` (un parpadeo son 5 fotogramas: abierto, `[1, 0.08, 1]`, abierto;
+  el brillo, a 0.01 a la vez). Un brote, una cola o una antena: un `empty` en la bisagra, colgado de `head` en `parts`, y
+  `follow` con `leader` la cabeza.
+- Antes del dibujo final mira el movimiento entero con `render -Animation -Engine workbench -Percentage 40`: es casi gratis.
+
 ## Clips y exportación
 Cada clip es una acción con una clave por fotograma, en su pista NLA silenciada: el GLB y el FBX los llevan **todos**, con su
 nombre, y la piel de las piezas blandas. `active` es el que se ve al reproducir y al renderizar.

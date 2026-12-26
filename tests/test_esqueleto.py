@@ -292,6 +292,83 @@ class CorrerYSaltar(unittest.TestCase):
             self.assertFalse([n for n in E.marcha(esq(j), {que: w})[0][3][1] if 'arm' in n])
 
 
+class Toma(unittest.TestCase):
+    """Varios clips seguidos (`sequence`): lo que se ve es que nada salta, patina, se hunde ni se encima."""
+    SUELA = [[x, y, z] for x in (-0.05, 0.05) for y, z in ((0.06, -0.07), (0.05, -0.08), (-0.1, -0.08), (-0.16, -0.05))]
+    CLIPS = [{'name': 'Caminar', 'walk': {}}, {'name': 'Correr', 'run': {}}, {'name': 'Saltar', 'jump': {'height': 0.2, 'distance': 0.3}},
+             {'name': 'Hola', 'keys': [{'frame': 1}, {'frame': 10, 'pose': 'hola'}, {'frame': 20}]}]
+    POSES = {'hola': {'upper_arm.L': {'side': 120}, 'hips': {'move': [0, 0, -0.05]}}}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.e = esq()
+        cls.suelas = {l: np.array([cls.e.h['foot.' + l]['head'] + d for d in cls.SUELA]) for l in E.LADOS}
+
+    def hacer(self, *pasos):
+        fotos, info, avisos = E.fotogramas(self.e, {'name': 'T', 'sequence': list(pasos)}, self.CLIPS, self.POSES, self.suelas, 24)
+        self.assertEqual(avisos, [])
+        self.assertEqual([f for f, _, _ in fotos], list(range(1, len(fotos) + 1)))
+        self.assertEqual(len(info['_apoyo']), len(fotos))
+        fks = [self.e.fk(g, m) for _, g, m in fotos]
+        pies = {l: np.array([(self.suelas[l] - self.e.h['foot.' + l]['head']) @ fk['foot.' + l][0].T + fk['foot.' + l][1] for fk in fks])
+                for l in E.LADOS}
+        borde = {l: int(np.argmin(np.linalg.norm(self.suelas[l] - info['_borde'][l], axis=1))) for l in E.LADOS}
+        for i, apoya in enumerate(info['_apoyo']):
+            for l in E.LADOS:
+                self.assertGreater(pies[l][i][:, 2].min(), -1e-9, i + 1)
+                if l in apoya:
+                    self.assertLess(pies[l][i][:, 2].min(), 1e-3, i + 1)
+                    if i and l in info['_apoyo'][i - 1]:
+                        np.testing.assert_allclose(pies[l][i][borde[l], :2], pies[l][i - 1][borde[l], :2], atol=1e-4)
+            self.assertLess(E.encimados(*(E.contorno(pies[l][i]) for l in E.LADOS)), 0.003, 'un pie sobre el otro en el %d' % (i + 1))
+        return info, fks
+
+    def sacudida(self, fks, desde, hasta):
+        """El cambio de velocidad más brusco de la cadera, las manos y los tobillos entre dos fotogramas."""
+        p = np.array([[fk[n][1] for n in ('hips', 'hand.L', 'hand.R', 'foot.L', 'foot.R')] for fk in fks[max(0, desde - 1):hasta]])
+        return float(np.linalg.norm(np.diff(p, 2, axis=0), axis=2).max())
+
+    def test_cada_clip_sigue_donde_termino_el_otro_sin_saltos(self):
+        info, fks = self.hacer({'pose': 'rest', 'hold': 6}, 'Caminar', 'Correr', 'Caminar', 'Hola', 'Saltar')
+        s = info['steps']
+        self.assertEqual([x['clip'] for x in s], ['rest', 'Caminar', 'Correr', 'Caminar', 'Hola', 'Saltar'])
+        y = [x['position'][1] for x in s]
+        self.assertEqual(y, sorted(y, reverse=True))
+        corre = self.sacudida(fks, *s[2]['frames'])          # lo más brusco de los clips que se enlazan
+        for a, b in zip(s, s[1:]):
+            desde, hasta = a['frames'][1] - 1, b['frames'][0] + 1
+            self.assertGreater(b['frames'][0], a['frames'][1])
+            self.assertLess(self.sacudida(fks, desde, hasta), corre * 1.5, (a, b))
+        self.assertTrue(s[5]['frames'][0] < s[5]['takeoffFrame'] < s[5]['landingFrame'] < s[5]['frames'][1])
+
+    def test_gira_hacia_donde_se_le_dice_sin_pisarse(self):
+        for grados in (30, -60, 96, -135, 180):
+            d = [np.sin(np.radians(grados)), -np.cos(np.radians(grados))]
+            for antes in ('Caminar', {'pose': 'rest', 'hold': 3}):
+                info, fks = self.hacer(antes, {'pose': 'rest', 'hold': 3, 'direction': d}, 'Caminar')
+                self.assertAlmostEqual(abs(info['steps'][1]['heading']), abs(grados), delta=0.2)
+                # y lo que sigue va hacia allá
+                va = np.subtract(info['steps'][2]['position'], info['steps'][1]['position'])
+                np.testing.assert_allclose(va / np.linalg.norm(va), d, atol=0.02)
+                self.assertLess(np.linalg.norm(np.subtract(info['steps'][1]['position'], info['steps'][0]['position'])), 0.25)
+
+    def test_lo_que_ya_coincide_se_une_sin_enlace(self):
+        info, _ = self.hacer('Caminar', {'clip': 'Caminar', 'cycles': 3})
+        self.assertEqual([x['frames'] for x in info['steps']], [[1, 49], [49, 121]])
+
+    def test_blend_y_cycles(self):
+        info, _ = self.hacer({'clip': 'Caminar', 'cycles': 1}, {'pose': 'rest', 'blend': 20})
+        self.assertEqual([x['frames'] for x in info['steps']], [[1, 25], [45, 45]])
+
+    def test_la_mezcla_va_por_el_camino_corto(self):
+        for grados in (10, 170, 180, 190, 350):
+            a, b = E.giro([0, 0, 1], 20), E.giro([0, 0, 1], 20 + grados)
+            np.testing.assert_allclose(E.mezcla(a, b, 1), b, atol=1e-6)
+            m = E.mezcla(a, b, 0.5)
+            corto = min(grados, 360 - grados)
+            self.assertAlmostEqual(np.degrees(np.arccos(np.clip((np.trace(a.T @ m) - 1) / 2, -1, 1))), corto / 2, places=3)
+
+
 class Revisar(unittest.TestCase):
     SPEC = {'joints': COLGANDO, 'parts': {'Cabeza': 'head', 'Brazo': ['upper_arm.L', 'forearm.L']},
             'poses': {'hola': {'upper_arm.R': {'side': 120}, 'forearm': {'bend': 20}}},
@@ -335,6 +412,12 @@ class Revisar(unittest.TestCase):
         self.error('ya hay un hueso', lambda s: s.update(extra=[
             {'name': 'head', 'parent': 'hips', 'head': [0, 0, 0], 'tail': [0, 0, 1]}]))
         self.error('objeto { … }', lambda s: s.update(joints=[]))
+        for texto, pasos in (('no hay un clip «Camina» (¿Caminar?)', ['Camina']), ('uno de los dos', [{'clip': 'Caminar', 'pose': 'hola'}]),
+                             ('uno de los dos', [{'hold': 3}]), ('cycles es para', [{'clip': 'Saludo', 'cycles': 2}]),
+                             ('hold es cuánto', [{'clip': 'Saludo', 'hold': 2}]), ('no puede llevar otra', ['T']),
+                             ('no hay una pose «holla» (¿hola?)', [{'pose': 'holla'}]), ('direction es [x, y]', [{'pose': 'hola', 'direction': 90}]),
+                             ('1 o más', [{'pose': 'hola', 'hold': 0}]), ('la lista de clips', []), ('la lista de clips', 'Caminar')):
+            self.error(texto, lambda s: s['clips'].append({'name': 'T', 'sequence': pasos}))
 
     def test_avisos(self):
         for texto, cambia in (('«foward» no es una clave que se use (¿forward?)', lambda s: s['poses']['hola'].update(head={'foward': 5})),
@@ -353,6 +436,8 @@ class Revisar(unittest.TestCase):
             self.revisar(lambda s: s['clips'][0].update(keys=v))
             self.revisar(lambda s: s['clips'][1].update(walk=v))
             self.revisar(lambda s: s['clips'].append(v))
+            self.revisar(lambda s: s['clips'].append({'name': 'T', 'sequence': v}))
+            self.revisar(lambda s: s['clips'].append({'name': 'T', 'sequence': [v, {'clip': v}, {'pose': v}]}))
             self.revisar(lambda s: s['poses'].update(hola=v))
 
 
