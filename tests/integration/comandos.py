@@ -9,7 +9,7 @@ import glob
 import math
 import os
 
-from comun import EJEMPLOS, check, cli, correr, png, ruta, script, spec
+from comun import CLI, EJEMPLOS, check, cli, correr, png, ruta, script, spec
 
 
 def cerca(a, b, tol=0.002):
@@ -435,6 +435,96 @@ def animacion():
     check('render animation: los fotogramas son distintos', m and m[0] != m[1], m)
 
 
+def secuencia():
+    """Una animación que se estima, se corta sola, se retoma, se daña y se arregla: al final es igual a la dibujada de una vez."""
+    f = escena_foto('secuencia')
+
+    def dibuja(nombre, *mas):
+        return cli('render', '--file', f, '--path', ruta(nombre), '--engine', 'workbench', '--resolution', '160x90', '--percentage', 100,
+                   '--frames', '1-12', '--animation', *mas)
+
+    def horas():
+        return {p: os.stat(p).st_mtime_ns for p in glob.glob(ruta('sec_*.png'))}
+    cuadro = lambda i: ruta('sec_%04d.png' % i)
+    r = dibuja('sec.png', '--resume')
+    check('secuencia: retomar sin nada dibujado lo dice', not r.get('ok') and 'nada que retomar' in r.get('error', ''), r)
+    r = dibuja('sec.png', '--estimate')
+    check('secuencia: -Estimate dibuja tres y dice cuánto falta', r.get('ok') and len(horas()) == 3 and r['remaining'] == 9
+          and not r['complete'] and r['secondsPerFrame'] > 0 and 'etaMinutes' in r and r['diskNeededMB'] >= 0, r)
+    antes = horas()
+    r = dibuja('sec.png', '--resume', '--max-minutes', 0.00001)
+    check('secuencia: -MaxMinutes para después de uno', r.get('ok') and r['rendered'] == 1 and r['kept'] == 3 and r['remaining'] == 8, r)
+    r = dibuja('sec.png', '--resume')
+    check('secuencia: -Resume termina sin rehacer los que ya estaban', r.get('ok') and r['complete'] and r['kept'] == 4
+          and r['suspicious'] == [] and len(horas()) == 12 and all(horas()[p] == t for p, t in antes.items()), r)
+    # un archivo cortado y un destello (otra imagen, entera, en lugar de la suya)
+    with open(cuadro(5), 'rb+') as g:
+        g.truncate(os.path.getsize(cuadro(5)) // 2)
+    cli('exec', '--file', f, '--script', script('sec_blanco.py', '''
+im = bpy.data.images.new('b', 160, 90)
+im.pixels = [0.9, 0.2, 0.2, 1.0] * (160 * 90)
+im.filepath_raw, im.file_format = %r, 'PNG'
+im.save()
+''' % cuadro(9)))
+    r = dibuja('sec.png', '--resume')
+    check('secuencia: rehace el archivo cortado y señala el destello', r.get('ok') and r['rendered'] == 1
+          and [x['frame'] for x in r['suspicious']] == [9], r)
+    r = dibuja('sec.png', '--redraw', '9')
+    check('secuencia: -Redraw arregla solo ese', r.get('ok') and r['rendered'] == 1 and r['kept'] == 11 and r['suspicious'] == [], r)
+    dibuja('entera.png')
+    m = cli('exec', '--file', f, '--script', script('sec_iguales.py', '''
+import numpy as np
+def px(p):
+    return np.array(bpy.data.images.load(p).pixels)
+result = [float(abs(px(%r %% i) - px(%r %% i)).max()) for i in range(1, 13)]
+''' % (ruta('sec_%04d.png'), ruta('entera_%04d.png')))).get('result')
+    check('secuencia: la cortada y retomada es igual a la dibujada de una vez', m and max(m) < 0.02, m)
+    antes = horas()
+    cli('build', '--file', f, '--spec', spec('sec_cambio.json', {'materials': [{'name': 'Rojo', 'color': '#00ff00'}]}), '--save', f)
+    r = dibuja('sec.png', '--resume')
+    check('secuencia: si la escena cambió no mezcla ni toca nada', not r.get('ok') and 'cambiaron' in r.get('error', '')
+          and horas() == antes, r)
+    r = dibuja('foto.jpg', '--frames', '1-2')
+    check('secuencia: con jpg la respuesta nombra los archivos que hay', r.get('ok') and r['pattern'].endswith('_####.jpg')
+          and os.path.exists(ruta('foto_0002.jpg')), r)
+    r = dibuja('retro.png', '--frames', '1-2', '--retro', '--retro-width', 80, '--retro-scale', 2)
+    check('secuencia: retro procesa cada fotograma', r.get('ok') and png(ruta('retro_0002.png')) == (160, 90), r)
+    r = cli('render', '--file', f, '--path', ruta('uno.png'), '--resume')
+    check('secuencia: -Resume sin -Animation es un error claro', not r.get('ok') and '-Animation' in r.get('error', ''), r)
+
+
+def corte():
+    """Matar a Blender a mitad de la animación, como un apagón, y seguir."""
+    import json
+    import signal
+    import subprocess
+    import time
+    f = escena_foto('corte')
+    orden = ['render', '--file', f, '--path', ruta('corte.png'), '--engine', 'cycles', '--samples', 64, '--resolution', '160x90',
+             '--animation', '--frames', '1-2000']
+
+    def registro():
+        try:
+            with open(ruta('corte_render.json'), encoding='utf-8') as g:
+                return json.load(g)
+        except (OSError, ValueError):
+            return {}
+    p = subprocess.Popen(CLI + [str(x) for x in orden], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    limite = time.time() + 90
+    while time.time() < limite and len(registro().get('done', [])) < 3:
+        time.sleep(0.3)
+    otro = cli(*orden, '--resume')
+    pid = registro().get('pid')
+    check('corte: no deja que dos Blender dibujen lo mismo a la vez', pid and 'Otro Blender' in otro.get('error', ''), otro)
+    if pid:
+        os.kill(pid, signal.SIGTERM if os.name == 'nt' else signal.SIGKILL)
+    p.wait(60)
+    hechos = registro().get('done', [])
+    r = cli(*orden, '--resume', '--max-minutes', 0.02)
+    check('corte: después de matar a Blender, sigue donde quedó', len(hechos) >= 3 and r.get('ok') and r['kept'] == len(hechos)
+          and r['rendered'] >= 1 and r['remaining'] == 2000 - r['kept'] - r['rendered'], [len(hechos), r])
+
+
 def lectura():
     s = spec('leer.json', {'removeDefaults': True, 'scene': {'fps': 30, 'frames': [1, 90], 'resolution': [800, 600]},
                            'materials': [{'name': 'Azul', 'color': '#3366cc', 'roughness': 0.25}], 'objects': [
@@ -462,4 +552,4 @@ def lectura():
     check('argumentos que faltan: error en JSON con el uso', not r.get('ok') and r.get('usage'), r)
 
 
-correr((renders, ajuste, lectura, animacion, caminata, choques, caidas, superficies, tipos, contornos, armado))
+correr((renders, ajuste, lectura, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))

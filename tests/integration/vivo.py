@@ -193,6 +193,11 @@ def archivos():
     r = cli('render', '--path', ruta('vivo.png'), '--engine', 'workbench', '--view', 'front')
     check('vivo: render sale de una copia y no cambia la escena', r.get('ok') and png(ruta('vivo.png')) == (200, 100)
           and ex(ESTADO + "result['camara'] = str(bpy.context.scene.camera)") == antes, r)
+    # cada llamada trabaja sobre una copia nueva: tiene que reconocer que es la misma escena
+    orden = ('render', '--path', ruta('vivo_anim.png'), '--engine', 'workbench', '--view', 'front', '--animation', '--frames', '1-5')
+    r, r2 = cli(*orden, '--estimate'), cli(*orden, '--resume')
+    check('vivo: una animación se estima y se retoma desde el Blender abierto', r.get('ok') and r['remaining'] == 2
+          and r2.get('ok') and r2['kept'] == 3 and r2['complete'], [r, r2])
     r = cli('save', '--path', ruta('vivo.blend'))
     check('vivo: save guarda', r.get('ok') and os.path.exists(ruta('vivo.blend')), r)
     build({'objects': [{'name': 'Despues', 'type': 'cube'}]})

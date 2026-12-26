@@ -2136,6 +2136,8 @@ def op_render(args):
             sh.show_shadows = sh.show_cavity = True
     if args.get('samples'):
         _muestras(s, int(args['samples']))
+    if args.get('shadowPool') and hasattr(s.eevee, 'shadow_pool_size'):
+        s.eevee.shadow_pool_size = str(args['shadowPool'])
     if args.get('resolution'):
         s.render.resolution_x, s.render.resolution_y = (int(x) for x in args['resolution'])
     if args.get('percentage'):
@@ -2171,16 +2173,11 @@ def op_render(args):
     if args.get('animation'):
         if args.get('frames'):
             s.frame_start, s.frame_end = (int(x) for x in args['frames'])
-        base, _ = os.path.splitext(path)
-        s.render.filepath = base + '_####'
-        bpy.ops.render.render(animation=True)
-        if retro:
-            for f in range(s.frame_start, s.frame_end + 1):
-                fp = base + '_%04d.png' % f
-                if os.path.exists(fp):
-                    _retro_file(fp, fp, retro.get('bits', 5), retro.get('scale', 4), retro.get('dither', True))
-        return {'frames': [s.frame_start, s.frame_end], 'pattern': base + '_####.png', 'engine': s.render.engine,
-                'camera': s.camera.name, 'retro': bool(retro)}
+        from . import secuencia
+        res = secuencia.dibujar(s, path, '.jpg' if s.render.image_settings.file_format == 'JPEG' else '.png', args,
+                                (lambda p: _retro_file(p, p, retro.get('bits', 5), retro.get('scale', 4),
+                                                       retro.get('dither', True))) if retro else None)
+        return dict(res, engine=s.render.engine, camera=s.camera.name, retro=bool(retro))
     s.render.filepath = path
     bpy.ops.render.render(write_still=True)
     if retro:
