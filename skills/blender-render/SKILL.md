@@ -112,11 +112,19 @@ modificadores se aplican en el archivo exportado, no en el `.blend`):
 
 | Extensión | Para |
 |---|---|
-| `.glb` / `.gltf` | Web (three.js, model-viewer), AR, Godot. Lleva materiales PBR |
-| `.fbx` | Unity, Unreal |
+| `.glb` / `.gltf` | Web (three.js, model-viewer), AR, Godot. Lleva materiales PBR y animación |
+| `.fbx` | Unity, Unreal. Lleva animación |
 | `.obj` | Intercambio general |
 | `.stl` | Impresión 3D. Revisa antes que la pieza sea cerrada y esté en milímetros correctos (1 m de Blender = 1000 mm) |
 | `.ply`, `.usd/.usdc/.usdz` | Escaneo y nubes de puntos; USD para pipelines y AR de Apple |
+
+**Animación (GLB, glTF y FBX)**
+- Un personaje de `rig`: un clip por movimiento, con su nombre (en FBX algunos programas muestran `Esqueleto|Caminar`). Para
+  llevarte solo el personaje, sin piso, luces ni cámara, basta el esqueleto: `-Objects EsqueletoBrizna`.
+- Una escena sin esqueleto (`motion`, `keys`, `walk`): una sola animación, `Scene`, con todos los objetos a la vez.
+- Verificado exportando y volviendo a abrir en Blender: los clips llegan iguales a menos de medio milímetro. **No está probado
+  dentro de Unity ni de Unreal**: dilo, y pide que lo miren allí (escala y ejes) antes de darlo por bueno.
+- Un juego suele querer los clips en el lugar: `"travel": false` en `walk`, `run` y `jump`.
 
 Cuéntale al usuario dónde quedó cada archivo y su tamaño.
 

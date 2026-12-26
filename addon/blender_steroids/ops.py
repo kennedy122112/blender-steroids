@@ -2931,7 +2931,9 @@ def op_import(args):
     antes = set(bpy.data.objects)
     with _ctx():
         if ext in ('.glb', '.gltf'):
-            bpy.ops.import_scene.gltf(filepath=path)
+            # sin la esfera con que dibuja los huesos: quedaba en la escena y contaba como parte del modelo
+            esfera = {'disable_bone_shape': True} if 'disable_bone_shape' in bpy.ops.import_scene.gltf.get_rna_type().properties else {}
+            bpy.ops.import_scene.gltf(filepath=path, **esfera)
         elif ext == '.fbx':
             bpy.ops.import_scene.fbx(filepath=path)
         elif ext == '.obj':
@@ -2944,6 +2946,9 @@ def op_import(args):
             bpy.ops.wm.usd_import(filepath=path)
         else:
             raise ValueError('Formato no soportado: %s (glb, gltf, fbx, obj, stl, ply, usd)' % ext)
+    aparte = bpy.data.collections.get('glTF_not_exported')
+    for o in [o for o in (aparte.objects if aparte else ()) if o not in antes]:
+        bpy.data.objects.remove(o, do_unlink=True)
     nuevos = [o for o in bpy.data.objects if o not in antes]
     if not nuevos:
         raise ValueError('El archivo no trajo objetos')
@@ -2955,9 +2960,11 @@ def op_import(args):
     for o in nuevos:
         _move_to(o, coll)
         if o.parent is None or o.parent not in nuevos:
-            mw = o.matrix_world.copy()
             o.parent = raiz
-            o.matrix_world = mw
+    # un personaje animado se mide en reposo, no en la pose en que lo dejó la importación
+    huesos = [o.data for o in nuevos if o.type == 'ARMATURE']
+    for a in huesos:
+        a.pose_position = 'REST'
     bpy.context.view_layer.update()
     mallas = [o for o in nuevos if o.type == 'MESH'] or nuevos
     lo = Vector([min((o.matrix_world @ Vector(c))[i] for o in mallas for c in o.bound_box) for i in range(3)])
@@ -2969,7 +2976,10 @@ def op_import(args):
     pivote = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))
     for o in nuevos:
         if o.parent == raiz:
-            o.matrix_world = Matrix.Translation(-pivote) @ o.matrix_world
+            # en la inversa del padre y no en su posición: si el objeto viene animado, su animación pisaría el ajuste
+            o.matrix_parent_inverse = Matrix.Translation(-pivote)
+    for a in huesos:
+        a.pose_position = 'POSE'
     raiz.scale = (k, k, k)
     raiz.location = vec3(args.get('location', (0, 0, 0)))
     if args.get('rotation'):
@@ -3104,6 +3114,35 @@ def op_walk(args):
             'footMinZ debe ser 0 (el pie de apoyo toca el piso). El ciclo se repite sin cortes.'}
 
 
+@contextlib.contextmanager
+def _animacion_para_exportar(objetos):
+    """Cómo van los movimientos en el archivo: (opciones de FBX, opciones de glTF).
+
+    Con clips (las pistas NLA que deja `rig`), uno por pista. Sin ellos, una sola animación con todos los objetos a la
+    vez: lo que traen por defecto los exportadores es darle a cada objeto también las acciones de los demás (FBX) o
+    hacer una animación por objeto (glTF), y en ninguno se ve la escena moviéndose entera."""
+    # sin huesos de relleno, y casi sin simplificar las curvas: con el valor de siempre (1) los pies patinan milímetros, y
+    # con 0 lleva claves hasta lo que no se mueve
+    fbx = {'add_leaf_bones': False, 'bake_anim_simplify_factor': 0.02, 'bake_anim_use_all_actions': False}
+    animados = [o for o in objetos if o.animation_data]
+    pistas = [t for o in animados for t in o.animation_data.nla_tracks if len(t.strips)]
+    if pistas:
+        mudas = [t for t in pistas if t.mute]
+        for t in mudas:                              # el de FBX se salta las que están en silencio
+            t.mute = False
+        try:
+            yield dict(fbx, bake_anim_use_nla_strips=True), {'export_animation_mode': 'ACTIONS'}
+        finally:
+            for t in mudas:
+                t.mute = True
+        return
+    if any(o.type == 'ARMATURE' and o.animation_data.action for o in animados):
+        # un esqueleto que no hizo `rig` y tiene sus acciones sueltas: que vayan todas
+        yield dict(fbx, bake_anim_use_all_actions=True, bake_anim_use_nla_strips=False), {'export_animation_mode': 'ACTIONS'}
+        return
+    yield dict(fbx, bake_anim_use_nla_strips=False), {'export_animation_mode': 'SCENE', 'export_anim_scene_split_object': False}
+
+
 def op_export(args):
     path = os.path.abspath(args['path'])
     ext = os.path.splitext(path)[1].lower()
@@ -3111,22 +3150,32 @@ def op_export(args):
     names = args.get('objects')
     sel = bool(names)
     if sel:
-        for o in bpy.context.view_layer.objects:
-            o.select_set(o.name in names)
         missing = [n for n in names if n not in bpy.data.objects]
         if missing:
             raise KeyError('No existen: %s' % ', '.join(missing))
+        # un personaje de `rig` va entero: el esqueleto con sus piezas, y una pieza con su esqueleto (si no, no se dobla)
+        for n in list(names):
+            o = bpy.data.objects[n]
+            if 'bs_rig' in o:
+                names = names + [c.name for c in o.children_recursive if not c.hide_render]
+            elif o.get('bs_rig_pieza') in bpy.data.objects:
+                names = names + [o['bs_rig_pieza']]
+        for o in bpy.context.view_layer.objects:
+            o.select_set(o.name in names)
     # los nodos de `surface` no caben en ningún formato de intercambio: va el color, la rugosidad y el metálico de
     # base, y al terminar se rehacen
     lisos = [m for m in bpy.data.materials if 'bs_surface' in m and m.users > int(m.use_fake_user)] if ext != '.stl' else []
     for m in lisos:
         superficies.quitar(m)
     try:
-        if ext in ('.glb', '.gltf'):
-            bpy.ops.export_scene.gltf(filepath=path, export_format='GLB' if ext == '.glb' else 'GLTF_SEPARATE',
-                                      use_selection=sel, export_apply=True)
-        elif ext == '.fbx':
-            bpy.ops.export_scene.fbx(filepath=path, use_selection=sel, apply_scale_options='FBX_SCALE_ALL')
+        if ext in ('.glb', '.gltf', '.fbx'):
+            objetos = [bpy.data.objects[n] for n in names] if sel else list(_scene().objects)
+            with _animacion_para_exportar(objetos) as (fbx, gltf):
+                if ext == '.fbx':
+                    bpy.ops.export_scene.fbx(filepath=path, use_selection=sel, apply_scale_options='FBX_SCALE_ALL', **fbx)
+                else:
+                    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB' if ext == '.glb' else 'GLTF_SEPARATE',
+                                              use_selection=sel, export_apply=True, **gltf)
         elif ext == '.obj':
             bpy.ops.wm.obj_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
         elif ext == '.stl':

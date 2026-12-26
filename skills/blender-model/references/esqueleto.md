@@ -81,7 +81,7 @@ de un paso en metros; 0.7 de la pierna), `lift` (alza del pie), `bounce`, `sway`
 - Con una túnica o una falda larga, las piernas la atraviesan por dentro al correr (`joined: true`): suele quedar tapado, pero míralo.
 
 ## Clips y exportación
-Cada clip es una acción con una clave por fotograma, en su pista NLA silenciada: el GLB los lleva **todos**, con su
+Cada clip es una acción con una clave por fotograma, en su pista NLA silenciada: el GLB y el FBX los llevan **todos**, con su
 nombre, y la piel de las piezas blandas. `active` es el que se ve al reproducir y al renderizar.
 
 ## Piezas que se atraviesan
