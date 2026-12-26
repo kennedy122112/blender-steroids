@@ -1,6 +1,6 @@
 ---
 name: blender-model
-description: Crea y modifica escenas 3D reales y editables en Blender a partir de lenguaje natural - objetos, muebles, productos, maquetas, escenarios, texto 3D, materiales, luces, cámara y animación simple - y las revisa renderizando. Úsala cuando el usuario diga "modela en Blender", "crea una escena / un objeto / un producto en 3D", "arma una maqueta", "pon luces y cámara", "cambia el material", "anima esto", "que aletee / rebote / se balancee", "que sonría / se asuste / parpadee", "que agarre / lleve / deje algo", "ponle sonido", "hazme un logo 3D", "convierte esta silueta / este logo en 3D", "build X in Blender".
+description: Crea y modifica escenas 3D reales y editables en Blender a partir de lenguaje natural - objetos, muebles, productos, maquetas, escenarios, texto 3D, materiales, luces, cámara y animación simple - y las revisa renderizando. Úsala cuando el usuario diga "modela en Blender", "crea una escena / un objeto / un producto en 3D", "arma una maqueta", "pon luces y cámara", "cambia el material", "anima esto", "que aletee / rebote / se balancee", "que sonría / se asuste / parpadee", "que agarre / lleve / deje algo", "ponle sonido", "hazlo con varios planos / con cortes / como una película", "hazme un logo 3D", "convierte esta silueta / este logo en 3D", "build X in Blender".
 ---
 
 # Modelar en Blender
@@ -237,6 +237,7 @@ Lee la que toque **antes** de usarla: cada una tiene sus parámetros, sus trampa
 | Que un render o una animación parezcan filmados: reflejos, entorno de estudio, desenfoque de movimiento, cámara en mano, foco | [references/luz-y-camara.md](references/luz-y-camara.md) |
 | Que un personaje tome algo con la mano (o con las dos), se lo lleve y lo deje en otro sitio; que camine hasta un objeto (`take`, `put` y `to`, en `blender-cli rig`) | [references/manos.md](references/manos.md) |
 | Que un personaje tenga expresión: se asuste, ría, parpadee y mire a algo (`blender-cli face`) | [references/caras.md](references/caras.md) |
+| Una película con cortes: plano general, medio, de cerca, un detalle de la mano; cámaras que siguen al personaje y no se tapan (`blender-cli shots`) | [references/planos.md](references/planos.md) |
 | Que una animación suene: golpes, pasos, roces, ambiente y eco, en el instante en que pasan (`blender-cli sound`) | [references/sonido.md](references/sonido.md) |
 | Importar modelos, HDRI y texturas de Poly Haven, materiales con mapas | [references/recursos.md](references/recursos.md) |
 

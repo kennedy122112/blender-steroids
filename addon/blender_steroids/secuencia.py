@@ -184,6 +184,7 @@ def firma(s, fotogramas):
     r = s.render
     pon(r.engine, r.resolution_x, r.resolution_y, r.resolution_percentage, r.film_transparent, r.fps, r.fps_base, r.use_motion_blur,
         r.motion_blur_shutter, r.filter_size, r.image_settings.file_format, s.camera.name if s.camera else '')
+    pon(*sorted('%d>%s' % (m.frame, m.camera.name) for m in s.timeline_markers if m.camera is not None))
     pon(*_propiedades(s.view_settings, ('curve_mapping',)))
     if r.engine == 'CYCLES':
         pon(s.cycles.samples)
@@ -259,6 +260,7 @@ def dibujar(s, path, ext, opciones, terminar=None):
     estimate (dibujar tres y decir cuánto falta), maxMinutes (parar solo, en un buen lugar). `terminar(archivo)`:
     lo que se le hace a cada imagen antes de darla por buena."""
     import bpy
+    from . import camara
     base = os.path.splitext(path)[0]
     archivo = lambda f: '%s_%04d%s' % (base, f, ext)
     registro = base + '_render.json'
@@ -295,6 +297,7 @@ def dibujar(s, path, ext, opciones, terminar=None):
                 for g in range(s.frame_start if actual is None else actual + 1, f):
                     s.frame_set(g)
             s.frame_set(f)
+            camara.del_fotograma(s, f)
             actual = f
             # se dibuja con otro nombre: un fotograma con su nombre definitivo está siempre completo
             parte = '%s_parte%s' % (base, ext)

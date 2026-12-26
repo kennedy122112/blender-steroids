@@ -2193,6 +2193,7 @@ def _muestras(s, n):
 
 
 def op_render(args):
+    from . import camara                             # camara usa este módulo: se carga recién aquí
     s = _scene()
     path = os.path.abspath(args['path'])
     if args.get('engine'):
@@ -2214,6 +2215,8 @@ def op_render(args):
         s.render.resolution_percentage = int(args['percentage'])
     if 'transparent' in args:
         s.render.film_transparent = bool(args['transparent'])
+    if args.get('camera') or args.get('view'):       # una sola cámara para todo: los cortes no cuentan
+        s.timeline_markers.clear()
     if args.get('camera'):
         s.camera = _obj(args['camera'])
     if args.get('view') or s.camera is None:
@@ -2231,6 +2234,7 @@ def op_render(args):
         s.camera = cam
     if args.get('frame') is not None:
         s.frame_set(int(args['frame']))
+    camara.del_fotograma(s, s.frame_current)
     retro = args.get('retro')
     if retro:
         # se renderiza chico (p. ej. 320 de ancho) y después se amplía con píxeles duros
@@ -2244,6 +2248,8 @@ def op_render(args):
         if args.get('frames'):
             s.frame_start, s.frame_end = (int(x) for x in args['frames'])
         from . import secuencia
+        if path.lower().endswith('.mp4'):
+            return _op_video(s, path, args, retro)
         res = secuencia.dibujar(s, path, '.jpg' if s.render.image_settings.file_format == 'JPEG' else '.png', args,
                                 (lambda p: _retro_file(p, p, retro.get('bits', 5), retro.get('scale', 4),
                                                        retro.get('dither', True))) if retro else None)
@@ -2258,6 +2264,40 @@ def op_render(args):
     pct = s.render.resolution_percentage / 100
     return {'image': path, 'engine': s.render.engine, 'camera': s.camera.name,
             'size': [int(s.render.resolution_x * pct), int(s.render.resolution_y * pct)]}
+
+
+def _op_video(s, path, args, retro):
+    """`render -Animation` a un .mp4: el sonido primero (si tiene un error, se sabe antes de dibujar), los fotogramas en una
+    carpeta al lado (con lo que se puede cortar y retomar) y, cuando están todos, el video."""
+    from . import banda, montaje, secuencia
+    base = os.path.splitext(path)[0]
+    pct, k = s.render.resolution_percentage / 100, int(retro.get('scale', 4)) if retro else 1
+    medidas = [int(s.render.resolution_x * pct) * k, int(s.render.resolution_y * pct) * k]
+    if medidas[0] % 2 or medidas[1] % 2:
+        raise ValueError('Un MP4 necesita ancho y alto pares, y saldría de %dx%d: cambia -Resolution o -Percentage' % tuple(medidas))
+    wav, son = None, None
+    if isinstance(args.get('sound'), dict):
+        wav = base + '.wav'
+        son = banda.op_sound({'spec': args['sound'], 'path': wav, 'frames': (s.frame_start, s.frame_end)})
+    elif args.get('sound'):
+        wav = os.path.abspath(args['sound'])
+        if not os.path.exists(wav):
+            raise ValueError('No existe el sonido %s' % wav)
+    carpeta = base + '_fotogramas'
+    os.makedirs(carpeta, exist_ok=True)
+    s.render.image_settings.file_format = 'PNG'
+    res = secuencia.dibujar(s, os.path.join(carpeta, 'f.png'), '.png', args, (lambda p: _retro_file(
+        p, p, retro.get('bits', 5), retro.get('scale', 4), retro.get('dither', True))) if retro else None)
+    res.update(engine=s.render.engine, camera=s.camera.name, retro=bool(retro))
+    if son:
+        res['soundEvents'] = son['events']
+        res['warnings'] = son.get('warnings', []) + res.get('warnings', [])
+        if not res['warnings']:
+            del res['warnings']
+    if res['complete']:
+        fs = range(res['frames'][0], res['frames'][1] + 1, max(1, s.frame_step))
+        res['video'] = montaje.video([os.path.join(carpeta, 'f_%04d.png' % f) for f in fs], wav, path, s.render.fps, s.render.fps_base, medidas)
+    return res
 
 
 def _load_pixels(path, h=None):
@@ -3411,6 +3451,16 @@ def _op_sound(args):
     return banda.op_sound(args)
 
 
+def _op_shots(args):
+    from . import montaje
+    return montaje.op_shots(args)
+
+
+def _op_sheet(args):
+    from . import montaje
+    return montaje.op_sheet(args)
+
+
 OPS = {
     'ping': lambda a: {'pong': True},
     'info': op_info,
@@ -3431,6 +3481,8 @@ OPS = {
     'rig': _op_rig,
     'sound': _op_sound,
     'face': _op_face,
+    'shots': _op_shots,
+    'sheet': _op_sheet,
 }
 
 

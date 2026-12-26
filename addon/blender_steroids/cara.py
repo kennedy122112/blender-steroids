@@ -7,7 +7,7 @@ import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-from . import gestos as G, ops, rig, validar
+from . import camara, gestos as G, ops, rig, validar
 
 np = G.np
 MARCA = 'bs_cara'
@@ -287,7 +287,7 @@ def _miradas(spec, cabeza, reposo, ojos, frente, izquierda, cuadros):
     if not entradas:
         return out
     s, centro = ops._scene(), np.mean([o.c for o in ojos], 0)
-    antes = s.frame_current, s.frame_subframe
+    antes, de_antes = (s.frame_current, s.frame_subframe), s.camera
     if any(e.get('at') == 'camera' for e in entradas) and s.camera is None:
         raise ValueError('look: la escena no tiene cámara')
 
@@ -303,6 +303,7 @@ def _miradas(spec, cabeza, reposo, ojos, frente, izquierda, cuadros):
             if not ya or all(e.get('at') is None for e in ya[-2:]):
                 continue
             s.frame_set(int(f))
+            camara.del_fotograma(s, int(f))          # con cortes, mira a la del plano
             inv = reposo @ cabeza.matrix_world.inverted()    # del mundo a la cara en reposo
             v = np.zeros(2)
             # cada una sale de donde miraba la anterior, que sigue apuntando a lo suyo mientras tanto
@@ -312,6 +313,7 @@ def _miradas(spec, cabeza, reposo, ojos, frente, izquierda, cuadros):
             out[i] = v
     finally:
         s.frame_set(antes[0], subframe=antes[1])
+        s.camera = de_antes
     return out
 
 

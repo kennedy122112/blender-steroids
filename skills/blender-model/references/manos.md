@@ -13,7 +13,7 @@ las medidas del personaje y de la cosa.
     { "clip": "Saludar", "direction": [0, -1] } ] }
 ```
 Ejemplo completo, en `examples/brizna/`: `build` de `examples/brizna.json`, `corto-1-escenario.json` y `tapa-1-escenario.json`, y después
-`tapa-2-esqueleto.json` (`rig`), `tapa-3-animacion.json` (`build`), `tapa-4-cara.json` (`face`) y `tapa-5-sonido.json` (`sound`).
+`tapa-2-esqueleto.json` (`rig`), `tapa-3-animacion.json` (`build`), `tapa-4-cara.json` (`face`), `tapa-5-sonido.json` (`sound`) y `tapa-6-planos.json` (`shots`, [planos.md](planos.md)).
 
 ## Los pasos
 - **`"to"`**, en un clip de `walk` o `run`: camina derecho hasta un objeto o un punto [x, y], con los pasos que hagan falta. Si lo que

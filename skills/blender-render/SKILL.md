@@ -1,6 +1,6 @@
 ---
 name: blender-render
-description: Renderiza y exporta desde Blender - imágenes finales o vistas rápidas de revisión, secuencias de animación, y modelos en GLB/glTF, FBX, OBJ, STL (impresión 3D), PLY o USD. Úsala cuando el usuario diga "renderiza", "saca una imagen", "muéstrame cómo quedó", "haz un render en Cycles", "exporta a glb / fbx / stl", "pásalo a Unity / Unreal / la web", "para imprimir en 3D", "renderiza la animación".
+description: Renderiza y exporta desde Blender - imágenes finales o vistas rápidas de revisión, secuencias de animación, y modelos en GLB/glTF, FBX, OBJ, STL (impresión 3D), PLY o USD. Úsala cuando el usuario diga "renderiza", "saca una imagen", "muéstrame cómo quedó", "haz un render en Cycles", "exporta a glb / fbx / stl", "pásalo a Unity / Unreal / la web", "para imprimir en 3D", "renderiza la animación", "hazme un video / un mp4".
 ---
 
 # Renderizar y exportar desde Blender
@@ -103,9 +103,15 @@ y el IoU suele salir unas centésimas más alto que con versiones anteriores par
 - Con telas, partículas o cuerpos rígidos, retomar tiene que recalcular los fotogramas anteriores: tarda un poco más en
   arrancar. Lo más seguro es guardar antes la simulación en caché.
 
-Para un video, únelos con ffmpeg si está instalado
-(`ffmpeg -framerate 24 -i toma_%04d.png -pix_fmt yuv420p toma.mp4`) o pásalos a HyperFrames.
-Para que además suene (golpes, pasos, ambiente), `blender-cli sound`: ver `references/sonido.md` de `blender-model`.
+### Un video (MP4), con su sonido
+`blender-cli render -Path carpeta/toma.mp4 [-Sound sonido.json] [opciones]` hace lo mismo y al final une todo en un MP4 (H.264 y AAC), con
+el propio Blender: no hace falta ffmpeg. `-Sound` es el spec de `sound` (`references/sonido.md` de `blender-model`) o un audio ya hecho.
+- Los fotogramas quedan en `toma_fotogramas/`: valen `-Estimate`, `-MaxMinutes`, `-Resume` y `-Redraw`, igual que arriba. El video sale cuando
+  `complete` es `true`, y la respuesta trae `video` (duración, tamaño, bytes).
+- **Para cambiar solo el sonido**, repite la orden con `-Resume`: no vuelve a dibujar nada.
+- El ancho y el alto tienen que ser pares. Un MP4 no lleva transparencia: para eso, los PNG.
+- Si la escena tiene planos (`shots`, `references/planos.md` de `blender-model`), cada fotograma se dibuja con la cámara del suyo, también con
+  `-Frame N`. `-Camera` y `-View` mandan sobre los planos.
 
 ## Exportar modelos
 `blender-cli export -Path modelo.<ext> [-Objects a,b]` (sin `-Objects`, toda la escena; los
