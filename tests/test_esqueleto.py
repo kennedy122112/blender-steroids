@@ -341,6 +341,24 @@ class Toma(unittest.TestCase):
             self.assertLess(self.sacudida(fks, desde, hasta), corre * 1.5, (a, b))
         self.assertTrue(s[5]['frames'][0] < s[5]['takeoffFrame'] < s[5]['landingFrame'] < s[5]['frames'][1])
 
+    def test_dice_cuando_pisa_cada_pie(self):
+        def pisa(clip):
+            fotos, info, _ = E.fotogramas(self.e, clip, self.CLIPS, self.POSES, self.suelas, 24)
+            return E.pisadas(self.e, fotos, self.suelas, info), info
+        ps, _ = pisa({'name': 'C', 'walk': {'cycle': 24, 'cycles': 2}})
+        self.assertEqual([p[:2] for p in ps], [(1, 'L'), (13, 'R'), (25, 'L'), (37, 'R'), (49, 'L')])
+        corre, _ = pisa({'name': 'C', 'run': {}})
+        self.assertGreater(corre[1][2], ps[1][2])                   # correr pisa más fuerte que caminar
+        salta, info = pisa(self.CLIPS[2])
+        self.assertEqual([p[:2] for p in salta], [(info['landingFrame'], 'L'), (info['landingFrame'], 'R')])
+        self.assertGreater(salta[0][2], corre[1][2])
+        self.assertEqual(pisa(self.CLIPS[3])[0], [])                # saluda sin levantar los pies
+        toma, info = pisa({'name': 'T', 'sequence': ['Caminar', {'pose': 'rest', 'hold': 3, 'direction': [1, 0]}, 'Hola', 'Saltar']})
+        cae = info['steps'][3]['landingFrame']
+        self.assertEqual([p[:2] for p in toma[-2:]], [(cae, 'L'), (cae, 'R')])
+        giro = [p for p in toma if info['steps'][0]['frames'][1] < p[0] <= info['steps'][1]['frames'][1]]
+        self.assertEqual(sorted(p[1] for p in giro), ['L', 'R'])    # gira dando un paso con cada pie
+
     def test_gira_hacia_donde_se_le_dice_sin_pisarse(self):
         for grados in (30, -60, 96, -135, 180):
             d = [np.sin(np.radians(grados)), -np.cos(np.radians(grados))]

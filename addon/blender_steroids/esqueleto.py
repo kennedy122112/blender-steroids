@@ -809,6 +809,24 @@ def fotogramas(esq, clip, clips=(), poses=None, suelas=None, fps=24):
     return fotos, None, avisos
 
 
+def pisadas(esq, fotos, suelas=None, info=None):
+    """[(fotograma, lado, velocidad)] cada vez que un pie llega al piso, para el sonido. La velocidad es la de una caída
+    desde lo más alto que estuvo: un salto suena más que un paso, y uno largo más que uno corto."""
+    toma, alto, arriba, out = _Toma(esq, suelas, 24), 0.004 * esq.largo_pierna('L'), {}, []
+    # un salto dice el instante exacto de la caída; de lo demás basta el fotograma en que el pie ya apoya
+    caidas = [x['landingFrame'] for x in [info or {}] + list((info or {}).get('steps') or ()) if 'landingFrame' in x]
+    for f, giros, mueve in fotos:
+        for l, (_, _, z) in toma.apoyos(giros, mueve).items():
+            if z > alto:
+                arriba[l] = max(arriba.get(l, 0.0), z)
+            elif l in arriba:
+                en = next((c for c in caidas if f - 1 <= c <= f), f)
+                out.append((round(float(en), 2), l, round(math.sqrt(2 * G * arriba.pop(l)), 2)))
+    if info and info.get('_cicla') and out and out[-1][0] == fotos[-1][0]:
+        out = [(fotos[0][0],) + p[1:] for p in out if p[0] == fotos[-1][0]] + out    # el último repite al primero
+    return out
+
+
 # ----------------------------------------------------------------------------------- validar
 
 def _punto(r, v, donde):

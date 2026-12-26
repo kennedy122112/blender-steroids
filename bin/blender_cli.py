@@ -32,6 +32,9 @@ Uso (toda salida es JSON por stdout):
   walk --spec caminata.json [--save x.blend] ciclo de caminata sin huesos (pies planos, rebote medido)
   rig --spec esqueleto.json [--save x.blend] esqueleto para un personaje de dos piernas: une sus piezas a los
                                             huesos y hace sus clips (poses y caminata con rodillas)
+  sound --spec sonido.json --path toma.wav [--frames 1-120]
+                                            la banda sonora de la animación: golpes, pasos, roces y ambiente,
+                                            en el instante en que pasan (se fabrica; no descarga nada)
   render ... --retro [--retro-width 320] [--retro-scale 4]   look de consola de 32 bits
   import --path modelo.glb|fbx|obj|stl|ply|usd [--name n] [--height 0.5] [--location x,y,z] [--save x.blend]
                                             trae un modelo como base: agrupado, escalado y apoyado en el suelo
@@ -685,7 +688,7 @@ def cmd_asset(a):
     return out
 
 
-def cmd_con_spec(a):
+def leer_spec(a):
     try:
         with open(a.spec, encoding='utf-8-sig') as f:
             spec = json.load(f)
@@ -693,7 +696,18 @@ def cmd_con_spec(a):
         fail('No existe el spec %s' % os.path.abspath(a.spec))
     except ValueError as e:
         fail('El spec %s no es JSON válido: %s' % (a.spec, e))
-    return run(a.cmd, spec, a)
+    return spec
+
+
+def cmd_con_spec(a):
+    return run(a.cmd, leer_spec(a), a)
+
+
+def cmd_sound(a):
+    args = {'spec': leer_spec(a), 'path': os.path.abspath(a.path)}
+    if a.frames:
+        args['frames'] = [int(x) for x in a.frames.split('-')]
+    return on_copy('sound', args, a)                 # recorre la animación: en vivo, sobre una copia
 
 
 def cmd_contour(a):
@@ -968,6 +982,10 @@ def main(argv):
         sp = p(n)
         sp.add_argument('--spec', required=True)
         sp.add_argument('--save')
+    sp = p('sound')
+    sp.add_argument('--spec', required=True)
+    sp.add_argument('--path', required=True)
+    sp.add_argument('--frames')
     sp = p('contour')
     sp.add_argument('--image', required=True)
     sp.add_argument('--lathe', action='store_true', help='perfil de torno en vez de contornos')
@@ -1031,6 +1049,8 @@ def main(argv):
         res = cmd_import(a)
     elif a.cmd in ('walk', 'rig'):
         res = cmd_con_spec(a)
+    elif a.cmd == 'sound':
+        res = cmd_sound(a)
     elif a.cmd == 'asset':
         res = cmd_asset(a)
     else:

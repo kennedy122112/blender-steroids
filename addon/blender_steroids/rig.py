@@ -401,7 +401,7 @@ def _fps():
 
 
 def _clips(arm, esq, spec, avisos):
-    s, hechos, acciones, rangos = ops._scene(), [], {}, {}
+    s, hechos, acciones, rangos, pasos = ops._scene(), [], {}, {}, {}
     suelas = _suelas(esq, arm, spec['parts'])
     listos = []
     for c in spec.get('clips') or []:
@@ -423,11 +423,15 @@ def _clips(arm, esq, spec, avisos):
         if info:
             r.update({k: v for k, v in info.items() if not k.startswith('_')})
             r.update(_medir(arm, esq, fotos, info, suelas))
+        pasos[a.name] = E.pisadas(esq, fotos, suelas, info)
+        if pasos[a.name]:
+            r['footsteps'] = pasos[a.name]
         # de lo que se repite basta un ciclo; lo demás se mira entero, con el último fotograma incluido
         fin = fotos[0][0] + info['_cicla'] if info and info['_cicla'] else fotos[-1][0]
         r['collisions'] = revision.medir(range(fotos[0][0], fin + 1))
         avisos += ['clip «%s»: %s' % (nombre, choques.texto(c)) for c in r['collisions'] if not c['joined']]
         hechos.append(r)
+    arm['bs_pasos'] = json.dumps(pasos, ensure_ascii=False)    # los lee `sound`
     if acciones:
         arm.animation_data.action = None
         for n, a in acciones.items():

@@ -235,6 +235,7 @@ Lee la que toque **antes** de usarla: cada una tiene sus parámetros, sus trampa
 | Look low-poly / pixel art de 32 bits | [references/retro.md](references/retro.md) |
 | Que un material parezca de verdad: madera, tela, cuero, cerámica, esmalte, latón, metal, piedra y yeso con veta, relieve y desgaste (`surface`), sin descargar nada | [references/superficies.md](references/superficies.md) |
 | Que un render o una animación parezcan filmados: reflejos, entorno de estudio, desenfoque de movimiento, cámara en mano, foco | [references/luz-y-camara.md](references/luz-y-camara.md) |
+| Que una animación suene: golpes, pasos, roces, ambiente y eco, en el instante en que pasan (`blender-cli sound`) | [references/sonido.md](references/sonido.md) |
 | Importar modelos, HDRI y texturas de Poly Haven, materiales con mapas | [references/recursos.md](references/recursos.md) |
 
 ## Cómo modelar bien con primitivas

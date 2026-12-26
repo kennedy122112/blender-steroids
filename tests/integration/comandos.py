@@ -5,11 +5,13 @@ medidas conocidas y va en su propio Blender, varios a la vez.
 
     python tests/integration/comandos.py [carpeta_de_trabajo [grupo,grupo...]]
 """
+import array
 import glob
 import math
 import os
+import wave
 
-from comun import CLI, EJEMPLOS, check, cli, correr, png, ruta, script, spec
+from comun import CLI, EJEMPLOS, check, cli, correr, png, resultados, ruta, script, spec
 
 
 def cerca(a, b, tol=0.002):
@@ -212,6 +214,38 @@ def choques():
     check('check --animation --frames: antes de llegar no hay choque', r.get('ok') and r['moves'] and r['collisions'] == [], r)
 
 
+def suena(f, mov):
+    """El sonido del ejemplo de caídas: cada golpe suena cuando ocurre, y del lado en que se ve."""
+    wav, pide = ruta('caidas.wav'), lambda *p: spec('suena%d.json' % len(resultados), {'room': 'none', 'tracks': list(p)})
+    r = cli('sound', '--file', f, '--path', wav, '--spec', pide({'object': 'Pelota', 'sound': 'wood'}, {'object': 'Libro', 'sound': 'cloth'},
+                                                               {'object': 'Taza', 'sound': 'ceramic', 'at': [100]}))
+    ev = {n: [e for e in r.get('events') or [] if e['object'] == n] for n in ('Pelota', 'Libro', 'Taza')}
+    golpes = mov['Pelota', 'location[z]']['hits']
+    check('sonido: suena en los golpes que dio build, más bajo cuanto más suaves', r.get('ok') and not r.get('warnings')
+          and [e['frame'] for e in ev['Pelota']][:len(golpes)] == [round(h[0], 2) for h in golpes[:len(ev['Pelota'])]]
+          and ev['Pelota'][0]['db'] > ev['Pelota'][-1]['db'] and ev['Libro'][0]['maxSpeed'] > 0.9, r)
+    x = leer_wav(wav)
+    cae = int((golpes[0][0] - 1) / 30 * 48000)
+    check('sonido: el archivo dura lo que la animación, y antes del primer golpe está casi callado', len(x) == 120 * 1600
+          and r['seconds'] == 4 and max(x[cae:cae + 960]) > 3 * max(x[:cae - 48]) and abs(max(x) - 10 ** (-1 / 20)) < 0.01, [len(x), r.get('seconds')])
+    lados = cli('exec', '--file', f, '--script', script('lados.py', '''
+from bpy_extras.object_utils import world_to_camera_view as ve
+s = bpy.context.scene
+s.frame_set(100)
+result = ve(s, s.camera, bpy.data.objects['Taza'].matrix_world.translation).x - 0.5
+''')).get('result', 0)
+    check('sonido: viene del lado en que se ve', ev['Taza'] and abs(lados) > 0.05 and ev['Taza'][0]['pan'] * lados > 0, [lados, ev['Taza']])
+    r = cli('sound', '--file', f, '--path', ruta('no.wav'), '--spec', pide({'object': 'Mesa', 'sound': 'wood'}))
+    check('sonido: lo que no golpea lo dice, y no deja archivo', not r['ok'] and 'no golpea nada' in r['error'] and not os.path.exists(ruta('no.wav')), r)
+
+
+def leer_wav(p):
+    """El lado más fuerte de cada muestra, de 0 a 1."""
+    with wave.open(p) as w:
+        v = array.array('h', w.readframes(w.getnframes()))
+    return [max(abs(a), abs(b)) / 32767 for a, b in zip(v[::2], v[1::2])]
+
+
 def caidas():
     """El ejemplo de caídas, medido en las mallas: nada atraviesa la mesa, todo termina en su sitio, y la curva toca
     el piso en el instante del golpe."""
@@ -252,6 +286,7 @@ result = r
           and m['taza'][1] > 0.005 and m['taza'][2] < 0.0005, m.get('taza'))
     check('caídas: el libro se desliza y frena en su sitio', m.get('libro') and cerca(m['libro'][1], 0.12, 1e-4)
           and cerca(m['libro'][0], 0.12 + 1.1 ** 2 / (2 * 0.35 * 9.81), 1e-3), m.get('libro'))
+    suena(f, mov)
     r = cli('check', '--file', f, '--animation')
     malos = [c for c in r.get('collisions') or [] if not c['joined']]
     check('caídas: en el ejemplo nada se atraviesa', r.get('ok') and not malos, r.get('error') or malos)
