@@ -193,6 +193,11 @@ def archivos():
     r = cli('render', '--path', ruta('vivo.png'), '--engine', 'workbench', '--view', 'front')
     check('vivo: render sale de una copia y no cambia la escena', r.get('ok') and png(ruta('vivo.png')) == (200, 100)
           and ex(ESTADO + "result['camara'] = str(bpy.context.scene.camera)") == antes, r)
+    antes = ex(ESTADO)
+    r = cli('sound', '--path', ruta('vivo.wav'), '--frames', '1-48', '--spec', spec('vivo_son.json', {'tracks': [
+        {'object': 'A', 'sound': 'wood', 'at': [12]}]}))
+    check('vivo: sound sale de una copia y no cambia la escena', r.get('ok') and r['seconds'] == 2 and r['events'][0]['frame'] == 12
+          and 'copia' in r.get('source', '') and os.path.exists(ruta('vivo.wav')) and ex(ESTADO) == antes, r)
     # cada llamada trabaja sobre una copia nueva: tiene que reconocer que es la misma escena
     orden = ('render', '--path', ruta('vivo_anim.png'), '--engine', 'workbench', '--view', 'front', '--animation', '--frames', '1-5')
     r, r2 = cli(*orden, '--estimate'), cli(*orden, '--resume')

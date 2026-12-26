@@ -22,7 +22,7 @@ primera vez; repetir `build` no lo corre ni duplica claves). Los otros ejes y an
 
 - **Caídas y golpes** (`examples/caidas.json`): modela cada cosa **donde termina**; el movimiento la lleva desde el principio
   hasta ahí. Lo que cae no se anima con claves suaves: algo que frena en el aire parece flotar.
-  - La respuesta trae `hits`: fotograma y velocidad de cada golpe. Úsalos para el sonido o para otra animación. Cada golpe
+  - La respuesta trae `hits`: fotograma y velocidad de cada golpe. Úsalos para otra animación; el sonido (`sound`, [sonido.md](sonido.md)) los lee solo. Cada golpe
     tiene su propia clave entre fotogramas, así que la curva toca de verdad el piso.
   - Un golpe va a algún lado: dale un `knock` pequeño a lo que está cerca (una taza, una lámpara). El que golpea tiene que
     ir **antes** en `animation`. Con un `snap` en grados la velocidad es de cientos: `gain` va en milésimas.

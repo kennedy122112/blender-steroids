@@ -3396,6 +3396,11 @@ def _op_rig(args):
     return rig.op_rig(args)
 
 
+def _op_sound(args):
+    from . import banda
+    return banda.op_sound(args)
+
+
 OPS = {
     'ping': lambda a: {'pong': True},
     'info': op_info,
@@ -3414,6 +3419,7 @@ OPS = {
     'import': op_import,
     'walk': op_walk,
     'rig': _op_rig,
+    'sound': _op_sound,
 }
 
 

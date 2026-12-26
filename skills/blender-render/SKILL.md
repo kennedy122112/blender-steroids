@@ -105,6 +105,7 @@ y el IoU suele salir unas centésimas más alto que con versiones anteriores par
 
 Para un video, únelos con ffmpeg si está instalado
 (`ffmpeg -framerate 24 -i toma_%04d.png -pix_fmt yuv420p toma.mp4`) o pásalos a HyperFrames.
+Para que además suene (golpes, pasos, ambiente), `blender-cli sound`: ver `references/sonido.md` de `blender-model`.
 
 ## Exportar modelos
 `blender-cli export -Path modelo.<ext> [-Objects a,b]` (sin `-Objects`, toda la escena; los

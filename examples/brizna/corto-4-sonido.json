@@ -1,0 +1,11 @@
+{
+  "room": "small",
+  "ambience": "room",
+  "tracks": [
+    { "object": "Tapa", "sound": "metal", "on": "wood", "gain": -3 },
+    { "object": "Tapa", "sound": "air" },
+    { "object": "EsqueletoBrizna", "sound": "step", "on": "wood" },
+    { "object": "ManoI", "sound": "cloth", "gain": 6 },
+    { "object": "Balde", "sound": "metal", "at": [[96.5, 1], [100.5, 0.6], [104.5, 0.35]], "gain": -24, "seed": 8 }
+  ]
+}

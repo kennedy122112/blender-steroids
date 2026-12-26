@@ -96,11 +96,11 @@ Para un video: camina, se frena, salta, se da vuelta y saluda, sin cortes. Los c
 - **`blend`**: fotogramas del enlace. Solo sale 0.3 s si los pies no se mueven, 0.4 s con un paso y 0.75 s con dos; menos se ve
   apurado (sirve para un susto). `cycles` cambia los de ese `walk` o `run`.
 - La respuesta trae `steps`: en qué fotogramas quedó cada paso, dónde y hacia dónde mira al final, y en un salto `takeoffFrame` y
-  `landingFrame`. Úsalo para lo demás: la cámara, un objeto que cae justo antes del susto, un parpadeo.
+  `landingFrame`. Como todos los clips, trae también `footsteps` (cuándo pisa cada pie). Úsalo para lo demás: la cámara, un objeto que cae justo antes del susto, un parpadeo.
 - Ponlo en `active`: el largo de la escena pasa a ser el de la toma. `collisions` la revisa entera, también contra el escenario.
 - **Ejemplo completo**: `examples/brizna.json` y después, en orden, `corto-1-escenario.json` (`build`),
   `corto-2-esqueleto.json` (`rig`) y `corto-3-animacion.json` (`build`), en `examples/brizna/`. La animación del escenario va
-  **después** de `rig`: necesita saber por dónde pasa el personaje.
+  **después** de `rig`: necesita saber por dónde pasa el personaje. `corto-4-sonido.json` es su sonido ([sonido.md](sonido.md)).
 - Los ojos, el brillo y la boca se animan con `keys` en `scale` (un parpadeo son 5 fotogramas: abierto, `[1, 0.08, 1]`, abierto;
   el brillo, a 0.01 a la vez). Un brote, una cola o una antena: un `empty` en la bisagra, colgado de `head` en `parts`, y
   `follow` con `leader` la cabeza.

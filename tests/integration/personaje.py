@@ -218,6 +218,13 @@ def toma(base):
           and not any({'BotaI', 'BotaD'} == {x['object'], x['into']} for x in c['collisions']), r.get('error') or c)
     if not pasos:
         return
+    pisa = c.get('footsteps') or []
+    s = cli('sound', '--file', f, '--path', ruta('toma.wav'), '--spec', spec('suena.json', {'tracks': [
+        {'object': r['rig'], 'sound': 'step'}, {'object': 'ManoI', 'sound': 'cloth'}]}))
+    ev = [e for e in s.get('events') or [] if e['sound'] == 'step']
+    cae = pasos[2]['landingFrame']
+    check('los pasos suenan cuando pisa, y la caída del salto más fuerte', len(pisa) >= 6 and [p[0] for p in pisa if p[0] == cae] == [cae] * 2
+          and [e['frame'] for e in ev] == [p[0] for p in pisa] and max(ev, key=lambda e: e['db'])['frame'] == cae, [pisa, s])
     r = cli('build', '--file', f, '--spec', spec('sigue.json', {'animation': [
         {'object': 'Eje', 'property': 'rotation', 'axis': 'x',
          'motion': {'kind': 'follow', 'leader': 'Cabeza', 'leaderAxis': 'z', 'frequency': 2.5, 'gain': 1}}]}), '--save', f)
