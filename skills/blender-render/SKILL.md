@@ -83,10 +83,28 @@ y el IoU suele salir unas centésimas más alto que con versiones anteriores par
 (no compares números entre versiones).
 
 ## Animación
-`blender-cli render -Path carpeta/toma.png -Animation [-Frames 1-120]` deja `toma_0001.png`,
-`toma_0002.png`... (`pattern` en la respuesta). Para un video, únelos con ffmpeg si está instalado
+`blender-cli render -Path carpeta/toma.png -Animation [-Frames 1-120]` deja `toma_0001.png`, `toma_0002.png`...
+(`pattern` en la respuesta) y un registro, `toma_render.json`, con lo que ya está hecho. Si va a tardar más de un minuto:
+
+1. **Estima**: `-Animation -Estimate` dibuja el primero, el del medio y el último, y responde `secondsPerFrame`,
+   `etaMinutes` y `diskNeededMB`. **Lee esas tres imágenes** antes de seguir y dile al usuario cuánto va a tardar.
+   No se pierden: ya son parte de la animación.
+2. **Dibuja por tramos**: `-Animation -Resume -MaxMinutes 8` para solo, entre dos fotogramas. Repite la misma orden hasta
+   que `complete` sea `true`. Si se corta la luz o cierran Blender, `-Resume` sigue donde quedó.
+3. **Mira `suspicious`** al terminar: fotogramas que no se parecen a sus vecinos cuando estos sí se parecen entre sí (un
+   destello, una sombra que falta), en blanco o ilegibles. Ábrelos junto al de antes y el de después: puede ser a propósito
+   (una luz que parpadea). Los malos se rehacen con `-Animation -Redraw 12,40`.
+
+- Usa en todas las llamadas las mismas opciones (`-Frames`, `-Resolution`, `-Engine`, `-Samples`...): si cambian, o cambia la
+  escena, `-Resume` se niega, porque mezclaría dos películas. Entonces dibújala entera, sin `-Resume`.
+- Sin `-Resume` empieza de cero y reemplaza los fotogramas que hubiera con ese nombre: para otra versión usa otro nombre.
+- Dos Blender no pueden dibujar la misma animación a la vez; el segundo lo dice.
+- Si avisa que a EEVEE no le alcanzó la memoria para las sombras (rayas, luz que atraviesa paredes), agrega `-ShadowPool 1024`.
+- Con telas, partículas o cuerpos rígidos, retomar tiene que recalcular los fotogramas anteriores: tarda un poco más en
+  arrancar. Lo más seguro es guardar antes la simulación en caché.
+
+Para un video, únelos con ffmpeg si está instalado
 (`ffmpeg -framerate 24 -i toma_%04d.png -pix_fmt yuv420p toma.mp4`) o pásalos a HyperFrames.
-Antes de una animación larga, renderiza 2-3 fotogramas sueltos (`-Frame`) para revisar.
 
 ## Exportar modelos
 `blender-cli export -Path modelo.<ext> [-Objects a,b]` (sin `-Objects`, toda la escena; los

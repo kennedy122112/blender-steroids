@@ -17,7 +17,9 @@ Uso (toda salida es JSON por stdout):
   save [--path x.blend] | open --path x.blend
   render --path img.png [--preview] [--view iso|front|top|right|left|back] [--engine eevee|cycles|workbench]
          [--samples N] [--resolution 1920x1080] [--percentage 50] [--camera nombre] [--frame N]
-         [--animation [--frames 1-120]] [--transparent]
+         [--animation [--frames 1-120]] [--transparent] [--shadow-pool 1024]
+  render ... --animation --estimate         dibuja tres fotogramas y dice cuánto falta (tiempo y disco)
+  render ... --animation --resume [--max-minutes 8]   sigue donde quedó; --redraw 12,40 rehace solo esos
   export --path modelo.glb|fbx|obj|stl|ply|usd [--objects a,b]
   contour --image silueta.png [--lathe [--side left]] [--preview vista.png]
                                             analiza una silueta sin construir: método, orden, error
@@ -296,6 +298,10 @@ def headless(cmd, args=None, file=None, save=None, timeout=None):
     with open(out_p, encoding='utf-8') as f:
         resp = json.load(f)
     resp['mode'] = 'headless'
+    if cmd == 'render' and 'Shadow buffer full' in p.stdout + p.stderr:
+        resp.setdefault('warnings', []).append(
+            'A EEVEE no le alcanzó la memoria para las sombras: puede haber rayas o luz que atraviesa paredes. Repite con '
+            '-ShadowPool 1024 (o 2048), o usa menos luces con sombra.')
     return resp
 
 
@@ -472,6 +478,13 @@ def cmd_render(a):
         args['objects'] = [x.strip() for x in a.objects.split(',')]
     if a.transparent:
         args['transparent'] = True
+    if a.shadowpool:
+        args['shadowPool'] = a.shadowpool
+    seguir = {'resume': a.resume, 'estimate': a.estimate, 'maxMinutes': a.maxminutes,
+              'redraw': [int(x) for x in a.redraw.split(',')] if a.redraw else None}
+    args.update({k: v for k, v in seguir.items() if v})
+    if any(seguir.values()) and not a.animation:
+        fail('-Resume, -Estimate, -MaxMinutes y -Redraw son para -Animation.')
     return on_copy('render', {k: v for k, v in args.items() if v not in (None, False)}, a)
 
 
@@ -894,6 +907,12 @@ def main(argv):
     sp.add_argument('--frame', type=int)
     sp.add_argument('--animation', action='store_true')
     sp.add_argument('--frames')
+    sp.add_argument('--resume', action='store_true', help='con --animation: seguir donde quedó, si la escena no cambió')
+    sp.add_argument('--estimate', action='store_true', help='con --animation: dibujar tres fotogramas y decir cuánto falta')
+    sp.add_argument('--maxminutes', '--max-minutes', dest='maxminutes', type=float, help='con --animation: parar solo a los N minutos')
+    sp.add_argument('--redraw', help='con --animation: rehacer solo estos fotogramas (12,40)')
+    sp.add_argument('--shadowpool', '--shadow-pool', dest='shadowpool', choices=['512', '1024', '1536', '2048'],
+                    help='EEVEE: memoria para sombras, en MB')
     sp.add_argument('--objects')
     sp.add_argument('--transparent', action='store_true')
     sp.add_argument('--ortho', action='store_true', help='cámara ortográfica (sin perspectiva), justo de frente en las vistas con nombre')
