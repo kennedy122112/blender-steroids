@@ -32,6 +32,7 @@ Uso (toda salida es JSON por stdout):
   walk --spec caminata.json [--save x.blend] ciclo de caminata sin huesos (pies planos, rebote medido)
   rig --spec esqueleto.json [--save x.blend] esqueleto para un personaje de dos piernas: une sus piezas a los
                                             huesos y hace sus clips (poses y caminata con rodillas)
+  face --spec cara.json [--save x.blend]    expresiones para una cara hecha de piezas: gestos, parpadeo y mirada
   sound --spec sonido.json --path toma.wav [--frames 1-120]
                                             la banda sonora de la animación: golpes, pasos, roces y ambiente,
                                             en el instante en que pasan (se fabrica; no descarga nada)
@@ -316,7 +317,7 @@ def run(cmd, args, a, live_only=False):
     if resp is None:
         not_connected()
     resp['mode'] = 'live'
-    if resp.get('ok') and getattr(a, 'save', None) and cmd in ('build', 'exec', 'fit', 'import', 'walk', 'rig'):
+    if resp.get('ok') and getattr(a, 'save', None) and cmd in ('build', 'exec', 'fit', 'import', 'walk', 'rig', 'face'):
         sv = live('save', {'path': a.save})
         resp['saved'] = sv.get('saved') if sv and sv.get('ok') else sv
     return resp
@@ -978,7 +979,7 @@ def main(argv):
     sp.add_argument('--colorweight', '--color-weight', dest='colorweight', type=float, default=0.3)
     sp.add_argument('--holes', choices=['fill', 'keep'])
     sp.add_argument('--save')
-    for n in ('walk', 'rig'):
+    for n in ('walk', 'rig', 'face'):
         sp = p(n)
         sp.add_argument('--spec', required=True)
         sp.add_argument('--save')
@@ -1047,7 +1048,7 @@ def main(argv):
         res = cmd_fit(a)
     elif a.cmd == 'import':
         res = cmd_import(a)
-    elif a.cmd in ('walk', 'rig'):
+    elif a.cmd in ('walk', 'rig', 'face'):
         res = cmd_con_spec(a)
     elif a.cmd == 'sound':
         res = cmd_sound(a)

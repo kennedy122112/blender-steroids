@@ -2064,10 +2064,11 @@ def _op_build_pedido(spec):
 
 
 def _construir(spec, warnings):
-    from . import rig
+    from . import cara, rig
     with rig.en_reposo():                            # un personaje con esqueleto se arregla en reposo, no en pose
         res = _armar(spec, warnings)
     rig.despues_de_build(warnings)
+    cara.despues_de_build(warnings)
     if warnings:
         res['warnings'] = warnings
     return res
@@ -2896,7 +2897,7 @@ def op_check(args):
         except Exception:
             continue
     names = [o.name for o in objs if o.name in data]
-    decal = {o.name for o in objs if o.get('bs_geom') and '"decal"' in o['bs_geom']}
+    decal = {o.name for o in objs if o.get('bs_geom') and '"decal"' in o['bs_geom'] or 'bs_cara' in o}
     boxes = {}
     for n in names:
         pts = data[n][1]
@@ -3396,6 +3397,11 @@ def _op_rig(args):
     return rig.op_rig(args)
 
 
+def _op_face(args):
+    from . import cara
+    return cara.op_face(args)
+
+
 def _op_sound(args):
     from . import banda
     return banda.op_sound(args)
@@ -3420,6 +3426,7 @@ OPS = {
     'walk': op_walk,
     'rig': _op_rig,
     'sound': _op_sound,
+    'face': _op_face,
 }
 
 

@@ -100,9 +100,9 @@ Para un video: camina, se frena, salta, se da vuelta y saluda, sin cortes. Los c
 - Ponlo en `active`: el largo de la escena pasa a ser el de la toma. `collisions` la revisa entera, también contra el escenario.
 - **Ejemplo completo**: `examples/brizna.json` y después, en orden, `corto-1-escenario.json` (`build`),
   `corto-2-esqueleto.json` (`rig`) y `corto-3-animacion.json` (`build`), en `examples/brizna/`. La animación del escenario va
-  **después** de `rig`: necesita saber por dónde pasa el personaje. `corto-4-sonido.json` es su sonido ([sonido.md](sonido.md)).
-- Los ojos, el brillo y la boca se animan con `keys` en `scale` (un parpadeo son 5 fotogramas: abierto, `[1, 0.08, 1]`, abierto;
-  el brillo, a 0.01 a la vez). Un brote, una cola o una antena: un `empty` en la bisagra, colgado de `head` en `parts`, y
+  **después** de `rig`: necesita saber por dónde pasa el personaje. `corto-4-cara.json` (`face`) son sus gestos
+  y `corto-5-sonido.json` (`sound`), su sonido ([sonido.md](sonido.md)).
+- Los gestos, los parpadeos y hacia dónde mira: `face` ([caras.md](caras.md)), después de `rig`. Un brote, una cola o una antena: un `empty` en la bisagra, colgado de `head` en `parts`, y
   `follow` con `leader` la cabeza.
 - Antes del dibujo final mira el movimiento entero con `render -Animation -Engine workbench -Percentage 40`: es casi gratis.
 
