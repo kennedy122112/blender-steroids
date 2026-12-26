@@ -14,7 +14,7 @@ from comun import EJEMPLOS, check, cli, correr, fallas, ruta, script, spec
 
 FIGURA = os.path.join(EJEMPLOS, 'brizna.json')
 ESQUELETO = os.path.join(EJEMPLOS, 'brizna', 'esqueleto.json')
-CLIPS = ['Agacharse', 'Caminar', 'Saludar']
+CLIPS = ['Agacharse', 'Caminar', 'Correr', 'Saltar', 'Saludar']
 
 
 def cerca(a, b, tol=0.002):
@@ -59,6 +59,13 @@ for f in range(1, 50):
     suelo.append(float(min(puntos(n)[:, 2].min() for n in ('BotaI', 'BotaD'))))
     y.append(float(puntos('Cabeza')[:, 1].mean()))
 r['suelo'], r['avance'] = [min(suelo), max(suelo)], y[0] - y[48]
+for n, fin in (('Correr', 15), ('Saltar', 42)):
+    usar(n)
+    v = []
+    for f in range(1, fin):
+        s.frame_set(f)
+        v.append([float(puntos(b)[:, 2].min()) for b in ('BotaI', 'BotaD')] + [float(puntos('Cabeza')[:, 2].mean())])
+    r[n] = v
 usar('Agacharse')
 s.frame_set(20)
 r['botas'] = max(float(abs(puntos(n) - quieto[n]).max()) for n in ('BotaI', 'BotaD'))
@@ -131,14 +138,14 @@ def ejemplo():
     check('el ejemplo se arma sin avisos', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
     r = cli('rig', '--file', base, '--spec', ESQUELETO, '--save', con)
     clips = {c['name']: c for c in r.get('clips') or []}
-    check('une todas las piezas y hace los clips', r.get('ok') and sorted(clips) == CLIPS and r['unbound'] == ['Piso']
+    check('une todas las piezas y hace los cinco clips', r.get('ok') and sorted(clips) == CLIPS and r['unbound'] == ['Piso']
           and len(r['bones']) == 19 and not r.get('warnings'), r)
     camina = clips.get('Caminar', {})
     check('el pie de apoyo toca el piso y no patina', [camina.get(k) for k in ('footMinZ', 'footMaxGap', 'footSlide')]
           == [0, 0, 0], camina)
     if not r.get('ok'):
         return
-    check('avisa de lo que se mete bajo la ropa como unido, y de nada más', all(c['joined'] and c['into'] == 'Tunica'
+    check('avisa de lo que se mete bajo la ropa como unido, y de nada más', all(c['joined'] and 'Tunica' in (c['object'], c['into'])
           for x in clips.values() for c in x['collisions']) and clips['Agacharse']['collisions'], clips)
     otra_vez = shutil.copy(con, ruta('repetido.blend'))
     antes = leer(base, 'antes.py', MALLAS + 'result = cajas(reposo())')
@@ -149,6 +156,14 @@ def ejemplo():
     check('unir las piezas no las mueve', antes and corridas(antes, m.get('cajas')) < 1e-5, corridas(antes, m.get('cajas')))
     check('las botas pisan justo el piso en toda la caminata', m.get('suelo') and max(map(abs, m['suelo'])) < 1e-4, m.get('suelo'))
     check('avanza lo que dice', cerca(m.get('avance'), camina['distance'], 1e-3), [m.get('avance'), camina['distance']])
+    corre, salta = m.get('Correr') or [[9, 9, 9]], m.get('Saltar') or [[9, 9, 9]]
+    vuela = lambda v: sum(min(x[:2]) > 0.002 for x in v)
+    check('al correr y saltar las botas no atraviesan el piso, y hay fotogramas con las dos en el aire',
+          min(min(x[:2]) for x in corre + salta) > -1e-4 and 1 <= vuela(corre) < 8 and 9 <= vuela(salta) <= 12, [corre, salta])
+    s = clips['Saltar']
+    check('el salto sube lo pedido, y la respuesta dice cuándo despega y cae', max(x[2] for x in salta) - salta[0][2] > 0.28
+          and cerca(s['landingFrame'] - s['takeoffFrame'], 24 * s['airSeconds'], 0.05) and s['footMinZ'] == s['footSlide'] == 0
+          and clips['Correr']['speed'] > 2 * camina['speed'], [s, clips['Correr']])
     check('al agacharse baja el cuerpo y las botas no se mueven', m.get('botas', 1) < 1e-4 and m.get('baja', 0) > 0.1, m)
     check('una pierna doblada sigue unida a su bota', m.get('tobillo', 1) < 0.01, m.get('tobillo'))
     check('al saludar la mano sube y no toca la cabeza ni la oreja', m.get('mano') and m['mano'][2] > 0.8
@@ -187,7 +202,7 @@ def repetir(con, antes):
     check('repetir build y rig deja cada pieza en su sitio', r.get('ok') and r.get('created') is False and max(corre) < 1e-5,
           r.get('error') or corre)
     check('repetir no duplica clips, huesos, grupos ni modificadores', uno.get('n') and uno['n'] == dos.get('n')
-          and uno['n'][1:] == [3, 1, 3, 19, 2, 1], [uno.get('n'), dos.get('n')])
+          and uno['n'][1:] == [5, 1, 5, 19, 2, 1], [uno.get('n'), dos.get('n')])
     r = cli('rig', '--file', con, '--spec', spec('mal.json', {'joints': {'hips': [0, 0, 0.4]}, 'parts': {'Cabza': 'head'}}))
     check('un spec malo no toca la escena y dice qué falta', not r.get('ok') and r.get('sceneChanged') is False
           and 'falta «neck»' in r.get('error', '') and 'le faltan puntos' in r.get('error', ''), r)
@@ -202,7 +217,7 @@ def reabrir(con, glb):
         datos = f.read()
     j = json.loads(datos[20:20 + struct.unpack('<I', datos[12:16])[0]])
     nombres = sorted(a['name'] for a in j.get('animations', []))
-    check('el GLB lleva los tres clips y la piel de las piezas blandas', nombres == CLIPS
+    check('el GLB lleva los cinco clips y la piel de las piezas blandas', nombres == CLIPS
           and sum('skin' in n for n in j['nodes']) == 5, [nombres, sum('skin' in n for n in j['nodes'])])
     otro = ruta('reabierto.blend')
     r = cli('import', '--file', otro, '--path', glb)

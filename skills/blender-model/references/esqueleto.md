@@ -62,7 +62,23 @@ de un paso en metros; 0.7 de la pierna), `lift` (alza del pie), `bounce`, `sway`
 `travel: false` (en el lugar, lo usual en un juego). Los brazos modelados en T bajan solos.
 - El pie de apoyo queda fijo, el talón se levanta antes de despegar y la cadera baja lo justo para que las piernas
   lleguen. Se mide en Blender: `footMinZ`, `footMaxGap` y `footSlide` deben ser 0 (o milésimas si la bota es blanda).
-- Con `cycle` más corto camina más rápido; una carrera (los dos pies en el aire) todavía no se hace.
+- Con `cycle` más corto camina más rápido. `speed` (m/s) es a la que tiene que ir el piso, o el juego, con `travel: false`.
+
+## Correr (`run`) y saltar (`jump`)
+```json
+{ "name": "Correr", "run": {} },
+{ "name": "Saltar", "jump": { "height": 0.28, "distance": 0.4 } }
+```
+- **`run`**: lo mismo que `walk`, con los codos doblados, el talón que sube atrás y un momento con los dos pies en el aire.
+  `flight` es qué parte del ciclo dura (0.3; más alto, zancada más saltada), y `cycle` por defecto son 0.6 s. No lleva
+  `bounce`: lo que sube y baja la cadera lo manda la gravedad. `step` por defecto es 1.2 veces la pierna.
+- **`jump`**: se agacha, empuja, vuela y amortigua. `height` es lo que sube la cadera **en el aire** (obligatorio; el largo de
+  la pierna ya es un salto enorme), `distance` cuánto avanza. Opcionales: `crouch` (cuánto baja antes), `tuck` (cuánto encoge
+  las piernas), `lean`, `armSwing` (125), `elbow`, `armOut`, `direction`, `travel`.
+- El tiempo en el aire no se elige: sale de `height`. Para un salto flotante de dibujo animado baja `gravity` (3 a 5).
+- La respuesta trae `airSeconds`, y en el salto `takeoffFrame` y `landingFrame` para el sonido o el polvo del piso. Empieza y
+  termina de pie con los brazos colgando, así que se puede pegar a otra pose.
+- Con una túnica o una falda larga, las piernas la atraviesan por dentro al correr (`joined: true`): suele quedar tapado, pero míralo.
 
 ## Clips y exportación
 Cada clip es una acción con una clave por fotograma, en su pista NLA silenciada: el GLB los lleva **todos**, con su

@@ -55,6 +55,8 @@
   },
   "clips": [
     { "name": "Caminar", "walk": { "cycle": 24, "cycles": 2 } },
+    { "name": "Correr", "run": { "cycles": 2 } },
+    { "name": "Saltar", "jump": { "height": 0.28, "distance": 0.4 } },
     { "name": "Saludar",
       "keys": [
         { "frame": 1, "pose": "reposo" },

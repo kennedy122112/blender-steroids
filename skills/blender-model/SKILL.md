@@ -230,7 +230,7 @@ Lee la que toque **antes** de usarla: cada una tiene sus parámetros, sus trampa
 | Volumen desde una vista de frente y una de costado: cuerpos, partes finas, personajes y figuras de vinilo (`views`, `stroke`, `sheet`) | [references/dos-vistas.md](references/dos-vistas.md) |
 | Ajustar proporciones solas contra la referencia cuando ya están las piezas (`blender-cli fit`) | [references/ajuste-fit.md](references/ajuste-fit.md) |
 | Lo que oscila, cae, rebota, se cierra, se desliza, cuelga o sigue a otro (`motion`) y ciclos de caminata (`blender-cli walk`) | [references/movimiento.md](references/movimiento.md) |
-| Personajes de dos piernas con esqueleto: codos y rodillas que se doblan, poses, saludar, agacharse, caminar, clips para un juego (`blender-cli rig`) | [references/esqueleto.md](references/esqueleto.md) |
+| Personajes de dos piernas con esqueleto: codos y rodillas que se doblan, poses, saludar, agacharse, caminar, correr, saltar, clips para un juego (`blender-cli rig`) | [references/esqueleto.md](references/esqueleto.md) |
 | Look low-poly / pixel art de 32 bits | [references/retro.md](references/retro.md) |
 | Que un material parezca de verdad: madera, tela, cuero, cerámica, esmalte, latón, metal, piedra y yeso con veta, relieve y desgaste (`surface`), sin descargar nada | [references/superficies.md](references/superficies.md) |
 | Importar modelos, HDRI y texturas de Poly Haven, materiales con mapas | [references/recursos.md](references/recursos.md) |
