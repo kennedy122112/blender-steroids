@@ -89,7 +89,8 @@ Para un video: camina, se frena, salta, se da vuelta y saluda, sin cortes. Los c
     "Saltar",
     { "clip": "Saludar", "direction": [0, -1] } ] }
 ```
-- Cada paso es el nombre de otro clip, o una `pose` que dura `hold` fotogramas. Empieza donde terminó el anterior, y entre
+- Cada paso es el nombre de otro clip, una `pose` que dura `hold` fotogramas, o `take` y `put`: tomar algo y dejarlo en otro lado
+  ([manos.md](manos.md)). Con `"to": "Mesa"` un `walk` o un `run` llega hasta ahí. Empieza donde terminó el anterior, y entre
   los dos se hace el **enlace**: el cuerpo se frena o arranca con su envión, un pie queda clavado y el otro da el paso.
 - **`direction`** [x, y]: hacia dónde mira desde ahí (`[0, -1]` es a una cámara de frente). Sin él, sigue como venía. Si tiene
   que girar, da un paso con cada pie; más de 100°, dos veces.

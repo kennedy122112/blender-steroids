@@ -3231,6 +3231,9 @@ def op_export(args):
             o = bpy.data.objects[n]
             if 'bs_rig' in o:
                 names = names + [c.name for c in o.children_recursive if not c.hide_render]
+                for x in json.loads(o.get('bs_lleva', '[]')):    # y lo que toma en su toma
+                    c = bpy.data.objects.get(x['object'])
+                    names = names + [y.name for y in ([c] + list(c.children_recursive) if c else []) if not y.hide_render]
             elif o.get('bs_rig_pieza') in bpy.data.objects:
                 names = names + [o['bs_rig_pieza']]
         for o in bpy.context.view_layer.objects:
@@ -3243,7 +3246,8 @@ def op_export(args):
     try:
         if ext in ('.glb', '.gltf', '.fbx'):
             objetos = [bpy.data.objects[n] for n in names] if sel else list(_scene().objects)
-            with _animacion_para_exportar(objetos) as (fbx, gltf):
+            from . import rig
+            with rig.colgadas(objetos), _animacion_para_exportar(objetos) as (fbx, gltf):
                 if ext == '.fbx':
                     bpy.ops.export_scene.fbx(filepath=path, use_selection=sel, apply_scale_options='FBX_SCALE_ALL', **fbx)
                 else:

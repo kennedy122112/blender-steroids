@@ -1,0 +1,23 @@
+{
+  "animation": [
+    { "object": "Eje brote", "property": "rotation", "axis": "x",
+      "motion": { "kind": "follow", "leader": "Cabeza", "leaderAxis": "z", "frequency": 2.6, "dampingRatio": 0.22,
+        "gain": 0.7 } },
+    { "object": "Mira", "property": "location",
+      "keys": [
+        { "frame": 1, "value": [0.95, -0.4, 0.6] },
+        { "frame": 62, "value": [1.05, -0.5, 0.58] },
+        { "frame": 104, "value": [1.15, -0.6, 0.6] },
+        { "frame": 184, "value": [1.8, -0.8, 0.6] },
+        { "frame": 294, "value": [1.85, -0.85, 0.64] }
+      ] },
+    { "object": "Camara", "property": "location",
+      "keys": [
+        { "frame": 1, "value": [1.2, -4.5, 1.0] },
+        { "frame": 62, "value": [1.3, -4.2, 0.95] },
+        { "frame": 104, "value": [1.4, -4.2, 0.95] },
+        { "frame": 184, "value": [1.95, -4.4, 0.95] },
+        { "frame": 294, "value": [1.8, -4.2, 1.0] }
+      ] }
+  ]
+}

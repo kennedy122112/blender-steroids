@@ -3,6 +3,8 @@ todas se cruzan a propósito (el brazo sale de dentro del torso). Se siguen punt
 cada pieza: hay choque si uno que en reposo está claramente fuera de la otra acaba claramente dentro.
 
 La parte de cuentas (muestrear, cerrada, tramos) no necesita Blender: tests/test_choques.py."""
+import itertools
+
 import numpy as np
 
 PUNTOS = 300                     # por pieza, repartidos por área
@@ -143,6 +145,9 @@ class _Pieza:
             self.v = self.v0
         self.inv = np.linalg.inv(self.d)
         self.lo, self.hi = self.v.min(0), self.v.max(0)
+        # la caja en el mundo (por las esquinas: puede sobrar, nunca faltar)
+        c = np.array(list(itertools.product(*zip(self.lo, self.hi)))) @ self.d[:3, :3].T + self.d[:3, 3]
+        self.caja = np.concatenate([c.min(0), c.max(0)])
 
     def hacia_dentro(self, p):
         return p @ self.inv[:3, :3].T + self.inv[:3, 3]
@@ -207,9 +212,10 @@ class Revision:
                         mueven.add(p)
         return float(np.ptp(np.vstack([[p.v0.min(0), p.v0.max(0)] for p in mueven]), axis=0).max()) if mueven else 0.0
 
-    def medir(self, fotogramas):
+    def medir(self, fotogramas, juntos=()):
         """[{object, into, frames, worst, depth, joined}], lo más hondo primero. `joined`: en reposo ya se tocan (el
-        brazo y el torso), así que puede ser parte de cómo está armada la figura."""
+        brazo y el torso), así que puede ser parte de cómo está armada la figura. `juntos`: los pares {a, b} que no cuentan
+        (la mano y lo que lleva)."""
         import bpy
         s = bpy.context.scene
         margen, hondo, toca = self.medidas
@@ -220,9 +226,13 @@ class Revision:
             dg = bpy.context.evaluated_depsgraph_get()
             for p in self.piezas:
                 p.mover(dg)
-            for a in self.piezas:
-                for b in self.piezas:
-                    if a is b or not b.volumen or not (a.vale and b.vale) or a.nombre == b.nombre:
+            # solo los pares con las cajas encimadas: con un escenario, casi ninguno
+            cajas = np.array([p.caja for p in self.piezas]).reshape(-1, 6)
+            cerca = ((cajas[:, None, :3] <= cajas[None, :, 3:]) & (cajas[None, :, :3] <= cajas[:, None, 3:])).all(axis=2)
+            for i, a in enumerate(self.piezas):
+                for b in (self.piezas[j] for j in np.flatnonzero(cerca[i])):
+                    if a is b or not b.volumen or not (a.vale and b.vale) or a.nombre == b.nombre \
+                            or frozenset((a.nombre, b.nombre)) in juntos:
                         continue
                     if not a.blanda and not b.blanda and np.abs(a.d - b.d).max() < 1e-6:
                         continue                     # se mueven juntas

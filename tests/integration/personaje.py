@@ -431,4 +431,163 @@ def otra(con, pide):
     return leer(f, 'cara2.py', CARA)
 
 
-correr((ejemplo, casos, caras))
+AGARRA = MALLAS + """
+from mathutils.bvhtree import BVHTree
+def todo(n):
+    o = bpy.data.objects[n]
+    return np.vstack([puntos(x.name) for x in [o] + list(o.children_recursive) if x.type == 'MESH' and not x.hide_render])
+r = {'n': [len(bpy.data.objects), len(bpy.data.actions), len(arm.data.bones), sum(len(o.constraints) for o in bpy.data.objects)]}
+for n in %r:
+    r[n] = []
+for f in range(s.frame_start, s.frame_end + 1):
+    s.frame_set(f)
+    dg = bpy.context.evaluated_depsgraph_get()
+    manos = {l: todo('Mano' + l) for l in 'ID'}
+    for n in %r:
+        p = todo(n)
+        o, caras, k = bpy.data.objects[n], [], 0
+        for x in [o] + list(o.children_recursive):
+            caras += [[i + k for i in c.vertices] for c in x.data.polygons]
+            k += len(x.data.vertices)
+        t = BVHTree.FromPolygons(p.tolist(), caras)
+        m = bpy.data.objects[n].evaluated_get(dg).matrix_world
+        r[n].append([*m.translation, m.to_3x3().col[2].normalized().z, float(p[:, 2].min())] + [min(t.find_nearest(v)[3] for v in manos[l][::3]) for l in 'ID'])
+result = r
+"""
+
+
+def manos():
+    """`take` y `put`: el corto de la tapa, y una caja con las dos manos y un farol por el asa."""
+    base = ruta('manos0.blend')
+    cli('build', '--file', base, '--spec', FIGURA)
+    with ThreadPoolExecutor(2) as ex:
+        list(ex.map(lambda f: f(base), (tapa, caja_y_farol)))
+
+
+def en_brizna(n):
+    return os.path.join(EJEMPLOS, 'brizna', n + '.json')
+
+
+def llevada(v, a, b):
+    """(lo más lejos que estuvo de cada mano, lo menos derecha, el salto más grande entre dos fotogramas) del a al b."""
+    x = v[a - 1:b]
+    return [max(y[5] for y in x), max(y[6] for y in x)], min(y[3] for y in x), max(
+        sum((p - q) ** 2 for p, q in zip(y[:3], z[:3])) ** 0.5 for y, z in zip(x, x[1:]))
+
+
+def tapa(base):
+    f = shutil.copy(base, ruta('tapa.blend'))
+    for n in ('corto-1-escenario', 'tapa-1-escenario'):
+        cli('build', '--file', f, '--spec', en_brizna(n), '--save', f)
+    r = cli('rig', '--file', f, '--spec', en_brizna('tapa-2-esqueleto'), '--save', f)
+    c = (r.get('clips') or [{}])[-1]
+    pasos = {p['clip']: p for p in c.get('steps') or []}
+    check('manos: camina, toma la tapa, la lleva y cierra el balde', r.get('ok') and pasos['take Tapa']['grip'] == 'top'
+          and c['footSlide'] == c['footMinZ'] == 0 and 'Tapa' not in r['unbound'], r.get('error') or c)
+    if not pasos:
+        return
+    check('manos: nada choca, salvo el cuerpo consigo mismo al agacharse', all(a.startswith('clip «Tapar»: al agacharse') for a in r.get('warnings') or []),
+          r.get('warnings'))
+    r = cli('build', '--file', f, '--spec', en_brizna('tapa-3-animacion'), '--save', f)
+    check('manos: animar lo demás después no avisa de nada', r.get('ok') and not r.get('warnings'), r)
+    toma, deja = pasos['take Tapa']['takeFrame'], pasos['put Tapa']['putFrame']
+    otro = shutil.copy(f, ruta('tapa2.blend'))
+    with ThreadPoolExecutor(3) as ex:
+        m, dos, suena, _ = [x.result() for x in [
+            ex.submit(leer, f, 'agarra.py', AGARRA % (['Tapa'], ['Tapa'])), ex.submit(tapa_otra_vez, otro),
+            ex.submit(cli, 'sound', '--file', f, '--path', ruta('tapa.wav'), '--spec', en_brizna('tapa-5-sonido')),
+            ex.submit(tapa_exportada, f, toma, deja)]]
+    v = m.get('Tapa') or [[9] * 7] * 400
+    quieta = lambda x: max(abs(a - b) for p in x for a, b in zip(p[:3], x[0]))
+    check('manos: antes de tomarla y después de dejarla está quieta en su sitio', quieta(v[:toma]) < 1e-5 and quieta(v[deja:]) < 1e-5
+          and all(cerca(a, b, 1e-4) for a, b in zip(v[-1], pasos['put Tapa']['at'])) and cerca(v[-1][4], 0.23, 0.003), [v[0], v[-1]])
+    lejos, derecha, salto = llevada(v, toma, deja)
+    check('manos: la mano no la suelta, y va derecha y sin saltos', lejos[1] < 0.012 and derecha > 0.99999 and salto < 0.06, [lejos, derecha, salto])
+    check('manos: repetir build y rig deja todo igual', dos.get('n') == m.get('n')
+          and max(abs(a - b) for p, q in zip(v, dos.get('Tapa') or [[9] * 7]) for a, b in zip(p, q)) < 2e-4, [m.get('n'), dos.get('n')])
+    golpe = [e for e in suena.get('events') or [] if e['object'] == 'Tapa']
+    check('manos: al dejarla suena', len(golpe) == 1 and golpe[0]['frame'] == deja, suena.get('error') or golpe)
+
+
+def tapa_otra_vez(f):
+    """Todo de nuevo sobre el archivo hecho; y si después se mueve la tapa, avisa."""
+    for n, cmd in (('corto-1-escenario', 'build'), ('tapa-1-escenario', 'build'), ('tapa-2-esqueleto', 'rig'), ('tapa-3-animacion', 'build')):
+        cli(cmd, '--file', f, '--spec', en_brizna(n), '--save', f)
+    r = cli('build', '--file', f, '--spec', spec('mueve.json', {'objects': [{'name': 'Tapa', 'location': [1.4, -0.35, 0]}]}))
+    check('manos: si lo que va a tomar cambia de sitio, avisa', 'repite `rig`' in str(r.get('warnings')) and '«Tapa»' in str(r.get('warnings')), r)
+    return leer(f, 'agarra2.py', AGARRA % (['Tapa'], ['Tapa']))
+
+
+def tapa_exportada(f, toma, deja):
+    """El personaje exportado lleva lo que toma, y en el archivo se mueve igual."""
+    def uno(ext):
+        p, otro = ruta('tapa' + ext), ruta('tapa_%s.blend' % ext[1:])
+        cli('export', '--file', f, '--path', p, '--objects', 'EsqueletoBrizna')
+        cli('import', '--file', otro, '--path', p)
+        v = leer(otro, 'tapa_%s.py' % ext[1:], MALLAS + """
+arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
+o = next(o for o in bpy.data.objects if o.name.split('.')[0] == 'Tapa')
+a = next(a for a in bpy.data.actions if a.name in ('Tapar', 'Tapar_' + arm.name) or a.name.startswith(arm.name) and a.name.endswith('|Tapar'))
+arm.animation_data.action = a
+if hasattr(arm.animation_data, 'action_slot'):
+    arm.animation_data.action_slot = next(x for x in a.slots if x.target_id_type == 'OBJECT')
+result = {'tapa': [], 'hueso': []}
+for f in %r:
+    s.frame_set(f)
+    result['tapa'].append(list(o.matrix_world.translation))
+    result['hueso'].append(list((arm.matrix_world @ arm.pose.bones['lleva_Tapa'].matrix).translation))
+""" % [toma - 5, (toma + deja) // 2, deja + 5])
+        t = v.get('tapa') or [[0, 0, 0]] * 3
+        check('manos: el %s lleva la tapa y se mueve con la toma' % ext, t[1][0] - t[0][0] > 0.2 and t[2][0] - t[1][0] > 0.2
+              and all(cerca(a, b, 0.002) for p, q in zip(t, v['hueso']) for a, b in zip(p, q)), v)
+    list(map(uno, ('.glb', '.fbx')))
+
+
+def caja_y_farol(base):
+    f = ruta('caja.blend')
+    cli('build', '--file', base, '--spec', spec('cosas.json', {'objects': [
+        {'name': 'Mesa', 'type': 'cube', 'size': [0.5, 0.4, 0.36], 'location': [1.0, -0.9, 0.18]},
+        {'name': 'Caja', 'type': 'cube', 'size': [0.22, 0.18, 0.16], 'location': [0.2, -0.75, 0.08], 'rotation': [0, 0, 25]},
+        {'name': 'Farol', 'type': 'cylinder', 'radius': 0.05, 'depth': 0.1, 'origin': 'bottom', 'location': [0.6, -1.6, 0]},
+        {'name': 'Asa', 'type': 'torus', 'majorRadius': 0.04, 'minorRadius': 0.006, 'location': [0.6, -1.6, 0.13], 'rotation': [90, 0, 0],
+         'parent': 'Farol'}]}), '--save', f)
+    with open(ESQUELETO, encoding='utf-8') as x:
+        e = json.load(x)
+    va = lambda a: {'clip': 'Caminar', 'to': a}
+    e['clips'] = [{'name': 'Caminar', 'walk': {}}, {'name': 'Mudanza', 'sequence': [
+        va('Caja'), {'take': 'Caja'}, va('Mesa'), {'put': 'Caja', 'at': 'Mesa'}, va('Farol'), {'take': 'Farol', 'hand': 'L', 'handle': [0, 0, 0.17]},
+        {'clip': 'Caminar', 'cycles': 1, 'direction': [-1, 0]}]}]
+    e['active'] = 'Mudanza'
+    r = cli('rig', '--file', f, '--spec', spec('mudanza.json', e), '--save', f)
+    pasos = {p['clip']: p for p in (r.get('clips') or [{}])[-1].get('steps') or []}
+    check('manos: la caja va con las dos y el farol con la que se pide', r.get('ok') and pasos['take Caja']['hands'] == ['L', 'R']
+          and pasos['take Farol']['hands'] == ['L'], r.get('error') or pasos)
+    if not pasos:
+        return
+    pasos_en_orden = r['clips'][-1]['steps']
+    check('manos: ninguna de las dos cosas atraviesa nada', not [c for c in r['clips'][-1]['collisions'] if {'Caja', 'Farol', 'Asa'} & {c['object'], c['into']}
+                                                                 and c['depth'] > 0.012], r['clips'][-1]['collisions'])
+    m = leer(f, 'agarra3.py', AGARRA % (['Caja', 'Farol'], ['Caja', 'Farol']))
+    lejos, derecha, salto = llevada(m['Caja'], pasos['take Caja']['takeFrame'], pasos['put Caja']['putFrame'])
+    check('manos: las dos manos tocan la caja en todo el camino, y queda sobre la mesa', max(lejos) < 0.012 and derecha > 0.99999 and salto < 0.06
+          and cerca(m['Caja'][-1][4], 0.36, 1e-4), [lejos, derecha, salto, m['Caja'][-1]])
+    lejos, _, _ = llevada(m['Farol'], pasos['take Farol']['takeFrame'], len(m['Farol']))
+    check('manos: el farol cuelga del asa y se va con el personaje', lejos[0] < 0.012 and m['Farol'][-1][4] > 0.2, [lejos, m['Farol'][-1]])
+    cae = lambda despues: spec('cae.json', {'animation': [{'object': 'Caja', 'property': 'location', 'axis': 'z', 'motion': {
+        'kind': 'fall', 'height': 1, 'bounce': 0.2, 'delay': despues}}]})
+    r = cli('build', '--file', f, '--spec', cae(60))
+    check('manos: si todavía está cayendo cuando la toma, avisa', 'que termine antes' in str(r.get('warnings')), r)
+    r = cli('build', '--file', f, '--spec', cae(0.2), '--save', f)
+    v = leer(f, 'cae.py', AGARRA % (['Caja'], ['Caja'])).get('Caja') or [[9] * 7]
+    check('manos: puede caer antes de que la tome, y después va con él', r.get('ok') and not r.get('warnings') and v[0][2] > 0.9
+          and max(abs(a - b) for p, q in zip(v[pasos['take Caja']['takeFrame'] - 1:], m['Caja'][pasos['take Caja']['takeFrame'] - 1:])
+                  for a, b in zip(p, q)) < 1e-4, [r, v[0]])
+    r = cli('rig', '--file', f, '--spec', ruta('mudanza.json'))
+    check('manos: repetir rig con la caja animada la busca donde termina', [p.get('takeFrame') for p in (r.get('clips') or [{}])[-1].get('steps') or []]
+          == [p.get('takeFrame') for p in pasos_en_orden], r.get('error') or r)
+    e['clips'][1]['sequence'] = [{'take': 'Farol'}]
+    r = cli('rig', '--file', f, '--spec', spec('lejos.json', e))
+    check('manos: si está lejos lo dice y no toca nada', not r['ok'] and r.get('sceneChanged') is False and '"to": "Farol"' in r['error'], r)
+
+
+correr((ejemplo, casos, caras, manos))

@@ -430,8 +430,8 @@ class Revisar(unittest.TestCase):
         self.error('ya hay un hueso', lambda s: s.update(extra=[
             {'name': 'head', 'parent': 'hips', 'head': [0, 0, 0], 'tail': [0, 0, 1]}]))
         self.error('objeto { … }', lambda s: s.update(joints=[]))
-        for texto, pasos in (('no hay un clip «Camina» (¿Caminar?)', ['Camina']), ('uno de los dos', [{'clip': 'Caminar', 'pose': 'hola'}]),
-                             ('uno de los dos', [{'hold': 3}]), ('cycles es para', [{'clip': 'Saludo', 'cycles': 2}]),
+        for texto, pasos in (('no hay un clip «Camina» (¿Caminar?)', ['Camina']), ('uno solo', [{'clip': 'Caminar', 'pose': 'hola'}]),
+                             ('uno solo', [{'hold': 3}]), ('cycles es para', [{'clip': 'Saludo', 'cycles': 2}]),
                              ('hold es cuánto', [{'clip': 'Saludo', 'hold': 2}]), ('no puede llevar otra', ['T']),
                              ('no hay una pose «holla» (¿hola?)', [{'pose': 'holla'}]), ('direction es [x, y]', [{'pose': 'hola', 'direction': 90}]),
                              ('1 o más', [{'pose': 'hola', 'hold': 0}]), ('la lista de clips', []), ('la lista de clips', 'Caminar')):

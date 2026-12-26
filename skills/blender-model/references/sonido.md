@@ -3,7 +3,7 @@
 # Sonido (`blender-cli sound`)
 `blender-cli sound -Spec sonido.json -Path toma.wav [-Frames 1-120]` hace la banda sonora de la animación: un WAV estéreo
 tan largo como ella. **No hay que buscar los instantes**: los lee de la escena. Cada golpe de un `motion` (`fall`, `rock`,
-`snap`) y cada pisada de un personaje de `rig` suena cuando ocurre, más fuerte cuanto más rápido llega, y desde el lado y la
+`snap`), cada pisada de un personaje de `rig` y cada cosa que deja (`put`) suena cuando ocurre, más fuerte cuanto más rápido llega, y desde el lado y la
 distancia a los que lo ve la cámara. Los sonidos se fabrican (no son grabaciones, no se descarga nada) y no cambia la escena.
 ```json
 { "room": "small", "ambience": "room", "tracks": [
