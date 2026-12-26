@@ -20,8 +20,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/imagenes/pelicula.mp4"><img width="720" alt="Brizna, un personaje de piel verde con un brote en la cabeza, camina hasta una tapa dorada, la recoge, la pone sobre un balde y saluda a la cámara" src="docs/imagenes/pelicula.webp"></a><br>
-  <sub>Una película hecha entera con blender-steroids: personaje, escenario, movimiento, gestos, seis planos y sonido. <a href="docs/imagenes/pelicula.mp4">Verla con sonido</a></sub>
+  <img width="720" alt="Brizna, un personaje de piel verde con un brote en la cabeza, camina hasta una tapa dorada, la recoge, la pone sobre un balde y saluda a la cámara" src="docs/imagenes/pelicula.webp"><br>
+  <sub>Una película hecha entera con blender-steroids: personaje, escenario, movimiento, gestos, seis planos y sonido. <a href="docs/imagenes/pelicula.mp4?raw=true">Descargarla con sonido</a> (MP4, 0,7 MB).</sub>
 </p>
 
 <p align="center"><sub>Proyecto independiente, no afiliado a la Blender Foundation. Blender es una marca de la Blender Foundation.</sub></p>

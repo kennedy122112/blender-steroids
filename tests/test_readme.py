@@ -12,7 +12,7 @@ class Readme(unittest.TestCase):
         with open(os.path.join(REPO, 'README.md'), encoding='utf-8') as f:
             texto = f.read()
         enlaces = re.findall(r'(?:src|href)="([^"]+)"', texto) + re.findall(r'\]\(([^)\s]+)\)', texto)
-        locales = {unquote(e.split('#')[0]) for e in enlaces if not re.match(r'https?:|mailto:|#', e)}
+        locales = {unquote(re.split('[?#]', e)[0]) for e in enlaces if not re.match(r'https?:|mailto:|#', e)}
         self.assertTrue(any(e.startswith('docs/imagenes/') for e in locales))
         self.assertEqual(sorted(e for e in locales if not os.path.exists(os.path.join(REPO, e))), [])
 
