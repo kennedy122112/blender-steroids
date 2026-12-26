@@ -27,7 +27,8 @@ HUESOS_BRAZO = ('upper_arm', 'forearm', 'hand')
 
 RIG = frozenset('name joints extra parts poses clips active collection'.split())
 EXTRA = frozenset('name parent head tail'.split())
-CLIP = frozenset('name keys interpolation walk run jump'.split())
+CLIP = frozenset('name keys interpolation walk run jump sequence'.split())
+PASO = frozenset('clip cycles pose hold blend direction'.split())
 CLAVE = frozenset('frame pose'.split())
 GIROS = frozenset('forward side turn bend move'.split())
 CAMINATA = frozenset('cycle cycles step lift bounce sway turn lean armSwing armOut elbow travel direction'.split())
@@ -332,9 +333,13 @@ def _brazo(esq, w, l, adelante, codo, abiertos=False):
     return {n: giro(eje, adelante) @ baja, 'forearm.' + l: esq.local('forearm.' + l, {'bend': codo})}
 
 
+def _direccion(d):
+    """[x, y] en grados alrededor de Z, con 0 en -Y."""
+    return math.degrees(math.atan2(d[0], -d[1]))
+
+
 def _rumbo(w):
-    d = w.get('direction', [0, -1])
-    return giro(ARRIBA, math.degrees(math.atan2(d[0], -d[1])))
+    return giro(ARRIBA, _direccion(w.get('direction', [0, -1])))
 
 
 def _doblada(giros):
@@ -552,6 +557,258 @@ def marcha(esq, clip, suelas=None, fps=24):
     return MARCHAS[k](esq, clip[k], suelas, fps) if k else None
 
 
+# ----------------------------------------------------------------------------------- una toma con varios clips
+
+def mezcla(a, b, t):
+    """El giro que está a `t` (0 a 1) del camino más corto entre dos giros."""
+    r = a.T @ b
+    eje = np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]])
+    seno, coseno = float(np.linalg.norm(eje)) / 2, (float(np.trace(r)) - 1) / 2
+    if seno < 1e-9:
+        if coseno > 0:
+            return b if t >= 1 else a
+        m = r + np.eye(3)                            # media vuelta justa: el eje sale de la parte simétrica
+        eje = m[:, int(np.argmax(np.diag(m)))]
+    return a @ giro(eje, math.degrees(math.atan2(seno, coseno)) * t)
+
+
+def _mira(g):
+    """Hacia dónde mira un giro, en grados alrededor de Z (0 = como está modelado; crece hacia su izquierda)."""
+    return _direccion(g @ ADELANTE)
+
+
+def _une(p0, p1, v0, v1, u):
+    """De p0 a p1 saliendo a la velocidad v0 y llegando a la v1 (por todo el tramo): no se frena de golpe."""
+    return p0 * (2 * u**3 - 3 * u**2 + 1) + v0 * (u**3 - 2 * u**2 + u) + p1 * (3 * u**2 - 2 * u**3) + v1 * (u**3 - u**2)
+
+
+def _tope(v, largo):
+    n = float(np.linalg.norm(v))
+    return v * min(1.0, largo / n) if n > 0 else v
+
+
+def contorno(puntos, lados=24):
+    """El contorno convexo, visto desde arriba, de una nube de puntos: el más salido en cada dirección."""
+    p = np.asarray(puntos, float)[:, :2]
+    a = np.arange(lados) * 2 * math.pi / lados
+    return p[np.unique(np.argmax(p @ np.array([np.cos(a), np.sin(a)]), axis=0))]
+
+
+def encimados(p, q):
+    """Cuánto se enciman dos contornos convexos (0 = nada): lo que hay que correr uno para separarlos."""
+    a = np.arange(0, math.pi, math.pi / 24)
+    d = np.array([np.cos(a), np.sin(a)])
+    x, y = p @ d, q @ d
+    return max(0.0, float(np.minimum(x.max(0) - y.min(0), y.max(0) - x.min(0)).min()))
+
+
+class _Toma:
+    """Fotogramas de varios clips, uno detrás de otro, en el mismo recorrido."""
+
+    def __init__(self, esq, suelas, fps):
+        self.esq, self.pies, self.fps = esq, _Pies(esq, suelas), fps
+        self.L = min(esq.largo_pierna(l) for l in LADOS)
+        self.fotos, self.apoyo = [], []
+        self.huella = {l: contorno(self.pies.suela[l]) for l in LADOS}
+
+    def apoyos(self, giros, mueve):
+        """{lado: (borde de la suela, giro del pie, cuánto está sobre el piso)}."""
+        fk, out = self.esq.fk(giros, mueve), {}
+        for l in LADOS:
+            g, tob = fk['foot.' + l][:2]
+            en, s = self.esq.h['foot.' + l]['head'], self.pies.suela[l]
+            out[l] = (tob + g @ (self.pies.borde[l] - en), g, float(((s - en) @ g.T + tob)[:, 2].min() - s[:, 2].min()))
+        return out
+
+    def corrido(self, fotos, grados, t):
+        """Los mismos fotogramas con todo el recorrido girado `grados` y llevado `t`."""
+        r, h = giro(ARRIBA, grados), self.esq.h['root']['head']
+        return [(dict(g, root=r @ g.get('root', np.eye(3))), dict(m, root=r @ (h + m.get('root', np.zeros(3))) + t - h))
+                for _, g, m in fotos]
+
+    def poner(self, fotos, pisan, mira=None, blend=None):
+        """Agrega un clip donde terminó el anterior, mirando a `mira` (grados; None = como venía). Devuelve en qué
+        fotogramas quedó."""
+        propio = _mira(fotos[0][1].get('root', np.eye(3)))
+        if not self.fotos:
+            nuevos = self.corrido(fotos, 0.0 if mira is None else mira - propio, np.zeros(3))
+            self.fotos, self.apoyo = nuevos, self.pisan(nuevos, pisan)
+            return 1, len(nuevos)
+        ga, ma = self.fotos[-1]
+        venia = _mira(ga['root'])
+        mira = venia if mira is None else mira
+        gira = (mira - venia + 180) % 360 - 180
+        if abs(gira) > 100:                          # de una vez, un pie caería sobre el otro: se para a mitad de camino
+            piernas = {h + '.' + l for h in HUESOS_PIERNA for l in LADOS} | {'hips', 'root'}
+            g0 = fotos[0][1]
+            media = {n: mezcla(ga.get(n, np.eye(3)), g0.get(n, np.eye(3)), 0.5) for n in self.esq.h if n not in piernas}
+            self.poner([(1, media, {})], None, venia + gira / 2, blend and max(1, blend // 2))
+            return self.poner(fotos, pisan, mira, blend and max(1, blend - blend // 2))
+        nuevos = self.corrido(fotos, mira - propio, np.zeros(3))
+        a, b = self.apoyos(ga, ma), self.apoyos(*nuevos[0])
+        en_piso = [l for l in LADOS if a[l][2] < 1e-3 and b[l][2] < 1e-3]
+        lleva = {l: (a[l][0] - b[l][0]) * [1, 1, 0] for l in LADOS}
+        if len(en_piso) == 2 and abs(gira) > 20:
+            # al girar da un paso con cada pie, alrededor del punto que está entre los dos tobillos
+            fa, fb = self.esq.fk(ga, ma), self.esq.fk(*nuevos[0])
+            t = sum(fa['foot.' + l][1] - fb['foot.' + l][1] for l in LADOS) / 2 * [1, 1, 0]
+            t = t + self.lugar(a, b, t, mira, 'L' if gira > 0 else 'R')
+        elif en_piso:
+            # un pie se queda donde está y el otro da el paso; de los dos, el que hace que ese paso vaya hacia adelante
+            t = max((lleva[l] for l in en_piso), key=lambda x: float(x @ giro(ARRIBA, mira) @ ADELANTE))
+        else:
+            t = ((ma['root'] + self.velocidad(self.fotos, 'root')) - nuevos[0][1]['root']) * [1, 1, 0]
+        nuevos = self.corrido([(0, g, m) for g, m in nuevos], 0.0, t)
+        b = self.apoyos(*nuevos[0])
+        pasos = [l for l in LADOS if np.linalg.norm((b[l][0] - a[l][0])[:2]) > 0.005 * self.L
+                 or abs((_mira(b[l][1]) - _mira(a[l][1]) + 180) % 360 - 180) > 2]
+        if blend is None:
+            igual = not pasos and all(abs(ga.get(n, np.eye(3)) - nuevos[0][0].get(n, np.eye(3))).max() < 1e-3 for n in self.esq.h) \
+                and np.linalg.norm(ma.get('hips', np.zeros(3)) - nuevos[0][1].get('hips', np.zeros(3))) < 1e-3 * self.L
+            blend = 0 if igual else max(2, round((0.3, 0.42, 0.75)[len(pasos)] * self.fps))
+        if len(pasos) == 2:                          # girando a su izquierda, abre primero el izquierdo
+            primero = ('L' if gira > 0 else 'R') if abs(gira) > 20 else max(pasos, key=lambda l: np.linalg.norm(b[l][0] - a[l][0]))
+            pasos.sort(key=lambda l: l != primero)
+        if blend:
+            self.enlace(nuevos, a, b, pasos, int(blend))
+        else:
+            self.fotos.pop()                         # el primero del clip nuevo ocupa el lugar del último del otro
+            self.apoyo.pop()
+        desde = len(self.fotos) + 1
+        self.fotos += nuevos
+        self.apoyo += self.pisan(nuevos, pisan)
+        return desde, len(self.fotos)
+
+    def lugar(self, a, b, t, mira, primero):
+        """Cuánto más allá dar los dos pasos de un giro para que un pie no caiga ni pase por encima del otro."""
+        otro = 'R' if primero == 'L' else 'L'
+        r = giro(ARRIBA, mira)
+        afuera = r @ [1.0 if primero == 'L' else -1.0, 0.0, 0.0]
+
+        def pie(l, x, corre):
+            e, (pa, ra, _), (pb, rb, _) = float(suave(x)), a[l], b[l]
+            g = giro(ARRIBA, _mira(ra) + ((_mira(rb) - _mira(ra) + 180) % 360 - 180) * e)[:2, :2]
+            return (self.huella[l] - self.pies.borde[l][:2]) @ g.T + (pa + (pb + t + corre - pa) * e)[:2]
+        mejor = None
+        for k in range(13):
+            for d in (afuera, unidad(afuera + r @ ADELANTE), r @ ADELANTE):
+                corre = d * (k * 0.05 * self.L)
+                m = max(max(encimados(pie(primero, x, corre), pie(otro, 0.0, corre)),
+                            encimados(pie(primero, 1.0, corre), pie(otro, x, corre))) for x in np.linspace(0, 1, 9))
+                if mejor is None or m < mejor[0] - 1e-6:
+                    mejor = m, corre
+                if m < 0.002 * self.L:
+                    return corre
+        return mejor[1]
+
+    def pisan(self, fotos, pisan):
+        """Qué pies apoyan en cada fotograma: lo dice el clip o, en uno de poses, los que están en el piso y quietos."""
+        if pisan is not None:
+            return list(pisan)
+        ps = [self.apoyos(*f) for f in fotos]
+        return [[l for l in LADOS if p[l][2] < 1e-3 and np.linalg.norm(p[l][0] - q[l][0]) < 1e-4] for p, q in zip(ps, ps[:1] + ps)]
+
+    def velocidad(self, fotos, hueso, al_empezar=False):
+        if len(fotos) < 2:
+            return np.zeros(3)
+        a, b = (fotos[0], fotos[1]) if al_empezar else (fotos[-2], fotos[-1])
+        return b[1].get(hueso, np.zeros(3)) - a[1].get(hueso, np.zeros(3))
+
+    def enlace(self, nuevos, a, b, pasos, n):
+        """Los n - 1 fotogramas entre lo que hay y el clip nuevo. El cuerpo sigue con el envión que traía, el pie que no
+        se mueve queda clavado y el que se mueve da un paso."""
+        (ga, ma), (gb, mb) = self.fotos[-1], nuevos[0]
+        cero, uno = np.zeros(3), np.eye(3)
+        tope = 0.8 * self.L                          # más envión que eso lo saca de encima de los pies
+        cuerpo = {k: (ma.get(k, cero), mb.get(k, cero), _tope(self.velocidad(self.fotos, k) * n, tope),
+                      _tope(self.velocidad(nuevos, k, True) * n, tope)) for k in ('root', 'hips')}
+        ratos = {l: (i / len(pasos), (i + 1) / len(pasos)) for i, l in enumerate(pasos)}
+        # un pie que venía por el aire, o que en el clip nuevo ya va por el aire, tampoco arranca ni se frena de golpe;
+        # el que está en el piso, está quieto
+        antes = self.apoyos(*self.fotos[-2]) if len(self.fotos) > 1 else a
+        luego = self.apoyos(*nuevos[1]) if len(nuevos) > 1 else b
+        va, vb = ({l: tuple((q[l][k] - p[l][k]) * (c[l][2] > 1e-3) for k in (0, 2)) for l in LADOS}
+                  for p, q, c in ((antes, a, a), (b, luego, b)))
+        for i in range(1, n):
+            u = i / n
+            s = float(suave(u))
+            mueve = {k: _une(*v, u) for k, v in cuerpo.items()}
+            giros = {k: mezcla(ga.get(k, uno), gb.get(k, uno), s) for k in self.esq.h if k in ga or k in gb}
+            pies, apoya = {}, []
+            for l in LADOS:
+                (pa, ra, za), (pb, rb, zb) = a[l], b[l]
+                desde, hasta = ratos.get(l, (0.0, 1.0))
+                x = min(1.0, max(0.0, (u - desde) / (hasta - desde)))
+                e, dura = float(suave(x)), (hasta - desde) * n
+                sale, llega = dura * (desde == 0), dura * (hasta == 1)
+                borde = _une(pa, pb, va[l][0] * sale, vb[l][0] * llega, x)
+                z = max(0.0, _une(za, zb, va[l][1] * sale, vb[l][1] * llega, x))
+                if l in ratos:
+                    alto = min(0.14 * self.L, 0.05 * self.L + 0.25 * float(np.linalg.norm(pb - pa)))
+                    z += max(0.0, alto - max(za, zb)) * math.sin(math.pi * x) ** 2
+                g = mezcla(ra, rb, e)
+                en, suela = self.esq.h['foot.' + l]['head'], self.pies.suela[l]
+                tob = borde + g @ (en - self.pies.borde[l])
+                tob[2] += z + float(suela[:, 2].min() - ((suela - en) @ g.T + tob)[:, 2].min())
+                pies[l] = tob, g
+                if z < 1e-3 and (l not in ratos or x in (0.0, 1.0)):
+                    apoya.append(l)
+            # la cadera baja lo que haga falta para que las dos piernas lleguen
+            fk, falta = self.esq.fk(giros, mueve), 0.0
+            for l in LADOS:
+                cad = fk['thigh.' + l][1]
+                hor, R = float(np.linalg.norm((pies[l][0] - cad)[:2])), self.esq.largo_pierna(l) * 0.9995
+                falta = max(falta, cad[2] - pies[l][0][2] - math.sqrt(max(R * R - hor * hor, 0.0)))
+            mueve['hips'] = mueve['hips'] - ARRIBA * falta
+            fk = self.esq.fk(giros, mueve)
+            for l in LADOS:
+                giros.update(self.esq.pierna(l, fk['hips'][0], fk['thigh.' + l][1], *pies[l])[0])
+            self.fotos.append((giros, mueve))
+            self.apoyo.append(apoya)
+
+
+def secuencia(esq, clip, clips, poses, suelas=None, fps=24):
+    """Una toma: los clips de `sequence` uno detrás de otro, cada uno donde terminó el anterior, con un enlace en el que
+    los pies no patinan. Devuelve (fotogramas, info, avisos)."""
+    toma, hechos, avisos, fijo = _Toma(esq, suelas, fps), [], [], True
+    por = {c['name']: c for c in clips}
+    for p in clip['sequence']:
+        p = {'clip': p} if isinstance(p, str) else p
+        que = p.get('clip') or (p['pose'] if isinstance(p.get('pose'), str) else 'pose')
+        if 'clip' in p:
+            c = por[p['clip']]
+            k = next((k for k in ('walk', 'run', 'jump') if k in c), None)
+            if k and p.get('cycles'):
+                c = dict(c, **{k: dict(c[k], cycles=p['cycles'])})
+        else:
+            n, k = int(p.get('hold') or 1), None
+            c = {'name': que, 'keys': [{'frame': f, 'pose': p['pose']} for f in sorted({1, n})]}
+        fotos, info, av = fotogramas(esq, c, clips, poses, suelas, fps)
+        avisos += [a for a in av if a not in avisos]
+        d = p.get('direction') or (c[k].get('direction') if k else None)
+        desde, hasta = toma.poner(fotos, info and info['_apoyo'], _direccion(d) if d else None, p.get('blend'))
+        giros, mueve = toma.fotos[-1]
+        en = (esq.h['root']['head'] + mueve['root'])[:2]
+        r = {'clip': que, 'frames': [desde, hasta], 'position': [round(float(x), 3) for x in en], 'heading': round(_mira(giros['root']), 1)}
+        if info:
+            fijo &= info['_fijo']
+            r.update({x: round(info[x] + desde - 1, 2) for x in ('takeoffFrame', 'landingFrame') if x in info})
+        hechos.append(r)
+    return [(i + 1, g, m) for i, (g, m) in enumerate(toma.fotos)], \
+        {'steps': hechos, '_apoyo': toma.apoyo, '_borde': toma.pies.borde, '_fijo': fijo, '_cicla': None}, avisos
+
+
+def fotogramas(esq, clip, clips=(), poses=None, suelas=None, fps=24):
+    """(fotogramas, info o None, avisos) de cualquier clip."""
+    if 'sequence' in clip:
+        return secuencia(esq, clip, clips, poses or {}, suelas, fps)
+    anda = marcha(esq, clip, suelas, fps)
+    if anda:
+        return anda + ([],)
+    fotos, avisos = clip_de_poses(esq, clip, poses or {})
+    return fotos, None, avisos
+
+
 # ----------------------------------------------------------------------------------- validar
 
 def _punto(r, v, donde):
@@ -679,9 +936,11 @@ def revisar(spec, objetos, mallas, texto='spec'):
         if c['name'] in vistos:
             r.error(en, 'hay dos clips con ese nombre')
         vistos.add(c['name'])
-        que = [k for k in ('keys', *MARCHAS) if k in c]
+        que = [k for k in ('keys', *MARCHAS, 'sequence') if k in c]
         if len(que) != 1:
-            r.error(en, 'lleva keys (poses), walk (caminar), run (correr) o jump (saltar), uno solo')
+            r.error(en, 'lleva keys (poses), walk (caminar), run (correr), jump (saltar) o sequence (varios seguidos), uno solo')
+        elif que[0] == 'sequence':
+            _revisar_secuencia(r, c, en, spec['clips'], poses if isinstance(poses, dict) else {}, antes)
         elif que[0] in MARCHAS:
             _revisar_marcha(r, c[que[0]], '%s %s' % (en, que[0]), que[0])
         else:
@@ -709,6 +968,43 @@ def _revisar_claves(r, clip, en, poses, huesos_):
         r.error(en, 'hacen falta al menos dos keys')
 
 
+def _revisar_secuencia(r, clip, en, clips, poses, huesos_):
+    if not isinstance(clip['sequence'], list) or not clip['sequence']:
+        r.error(en, 'sequence es la lista de clips, en orden')
+        return
+    por = {c['name']: c for c in clips if isinstance(c, dict) and isinstance(c.get('name'), str)}
+    sirven = [n for n, c in por.items() if 'sequence' not in c]
+    for i, p in enumerate(clip['sequence']):
+        donde = '%s sequence[%d]' % (en, i)
+        p = {'clip': p} if isinstance(p, str) else p
+        if not r.dic(p, donde, PASO):
+            continue
+        if ('clip' in p) == ('pose' in p):
+            r.error(donde, 'lleva clip (el nombre de otro clip) o pose, uno de los dos')
+        elif 'clip' in p:
+            if p['clip'] not in sirven:
+                r.error(donde, 'no hay un clip «%s»%s' % (p['clip'], parecida(p['clip'], sirven)) if p['clip'] not in list(por)
+                        else 'una sequence no puede llevar otra sequence')
+            elif p.get('cycles') is not None and not {'walk', 'run'} & set(por[p['clip']]):
+                r.error(donde, 'cycles es para clips de walk o run')
+            if 'hold' in p:
+                r.error(donde, 'hold es cuánto dura una pose; un clip dura lo suyo')
+        elif isinstance(p['pose'], str):
+            if p['pose'] not in poses and p['pose'] not in REPOSO:
+                r.error(donde, 'no hay una pose «%s»%s' % (p['pose'], parecida(p['pose'], list(poses) + list(REPOSO))))
+        else:
+            _revisar_pose(r, p['pose'], huesos_, donde)
+        for k, minimo in (('cycles', 1), ('hold', 1), ('blend', 0)):
+            if p.get(k) is not None:
+                _numero(r, p[k], '%s %s' % (donde, k), minimo)
+        _revisar_direccion(r, p.get('direction'), donde)
+
+
+def _revisar_direccion(r, d, en):
+    if d is not None and not (isinstance(d, list) and len(d) == 2 and all(isinstance(c, (int, float)) for c in d) and any(d)):
+        r.error(en, 'direction es [x, y], hacia dónde va')
+
+
 def _revisar_marcha(r, w, en, cual):
     claves = {'walk': CAMINATA, 'run': CARRERA, 'jump': SALTO}[cual]
     if not r.dic(w, en, claves, ('height',) if cual == 'jump' else ()):
@@ -718,6 +1014,4 @@ def _revisar_marcha(r, w, en, cual):
     for k in sorted(set(w) & claves - {'travel', 'direction'}):
         if w[k] is not None and _numero(r, w[k], '%s %s' % (en, k), minimos.get(k)) and k == 'flight' and w[k] > 0.7:
             r.error('%s %s' % (en, k), 'es la parte del ciclo sin ningún pie en el piso: 0.7 como mucho')
-    d = w.get('direction')
-    if d is not None and not (isinstance(d, list) and len(d) == 2 and all(isinstance(c, (int, float)) for c in d) and any(d)):
-        r.error(en, 'direction es [x, y], hacia dónde va')
+    _revisar_direccion(r, w.get('direction'), en)

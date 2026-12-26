@@ -42,6 +42,8 @@ primera vez; repetir `build` no lo corre ni duplica claves). Los otros ejes y an
   cada objeto guarda en `bs_motion` el modelo y sus parámetros. Dile al usuario si es cinemático
   (una fórmula), simulado (una ecuación integrada) o exacto (la solución de la ecuación): **no detecta choques
   entre objetos ni calcula aerodinámica**. El piso de `fall` es donde está modelada la pieza.
+- `follow` con un personaje de `rig`: el guía puede ser cualquier pieza que lleven los huesos (`leader: "Cabeza"`). Va en un
+  `build` **después** de `rig`; si cambias los clips, repítelo. Con `leaderAxis: "z"` vale aunque el personaje gire.
 - `follow` con `walk`: después de `walk`, crea la bisagra de la antena con `parent: "bs_walk_cabeza"`,
   cuelga la antena de ella y usa `leader: "bs_walk_cabeza"`, `leaderAxis: "z"` (el rebote del paso).
 - Se exporta: el GLB lleva un canal de animación por cada motion (verificado).

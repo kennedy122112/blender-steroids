@@ -160,7 +160,7 @@ def ejemplo():
     with ThreadPoolExecutor(3) as ex:
         ref = ex.submit(leer, con, 'momentos.py', MOMENTOS)
         m, *_ = [ex.submit(*t) for t in ((leer, con, 'medir.py', MEDIR), (reabrir, con, '.glb', ref), (reabrir, con, '.fbx', ref),
-                                         (repetir, otra_vez, antes), (mano_en_la_cabeza, base))]
+                                         (repetir, otra_vez, antes), (mano_en_la_cabeza, base), (toma, base))]
         m = m.result()
     check('unir las piezas no las mueve', antes and corridas(antes, m.get('cajas')) < 1e-5, corridas(antes, m.get('cajas')))
     check('las botas pisan justo el piso en toda la caminata', m.get('suelo') and max(map(abs, m['suelo'])) < 1e-4, m.get('suelo'))
@@ -197,6 +197,46 @@ def mano_en_la_cabeza(base):
     r = cli('check', '--file', f, '--animation', '--objects', 'ManoI')
     c = [(x['object'], x['into']) for x in r.get('collisions') or []]
     check('check --animation encuentra lo mismo en el archivo', ('ManoI', 'Cabeza') in c, r.get('error') or c)
+
+
+def toma(base):
+    """Varios clips en uno (`sequence`), con un giro, y algo que cuelga de la cabeza y se mueve por ella (`follow`)."""
+    with open(ESQUELETO, encoding='utf-8') as f:
+        e = json.load(f)
+    e['clips'] = [{'name': 'Caminar', 'walk': {'cycles': 1}}, {'name': 'Saltar', 'jump': {'height': 0.15}},
+                  {'name': 'Toma', 'sequence': ['Caminar', {'pose': 'reposo', 'hold': 4, 'direction': [1, 0.1]}, 'Saltar', 'Caminar']}]
+    e['active'] = 'Toma'
+    e['parts']['Eje'] = 'head'
+    f = ruta('toma.blend')
+    cli('build', '--file', base, '--spec', spec('eje.json', {'objects': [
+        {'name': 'Eje', 'type': 'empty', 'location': [0, 0, 1.14]}]}), '--save', f)
+    r = cli('rig', '--file', f, '--spec', spec('toma.json', e), '--save', f)
+    c = ((r.get('clips') or [{}])[-1])
+    pasos = c.get('steps') or []
+    check('la toma encadena los clips sin patinar, y al girar una bota no pisa la otra', r.get('ok') and len(pasos) == 4
+          and c['footMinZ'] == c['footMaxGap'] == c['footSlide'] == 0
+          and not any({'BotaI', 'BotaD'} == {x['object'], x['into']} for x in c['collisions']), r.get('error') or c)
+    if not pasos:
+        return
+    r = cli('build', '--file', f, '--spec', spec('sigue.json', {'animation': [
+        {'object': 'Eje', 'property': 'rotation', 'axis': 'x',
+         'motion': {'kind': 'follow', 'leader': 'Cabeza', 'leaderAxis': 'z', 'frequency': 2.5, 'gain': 1}}]}), '--save', f)
+    m = (r.get('motions') or [{}])[0]
+    check('follow sigue a una pieza que llevan los huesos', m.get('maxAbs', 0) > 1 and m['frameRange'] == c['frames'],
+          r.get('error') or m)
+    v = leer(f, 'toma.py', MALLAS + '''
+v = []
+for f in range(s.frame_start, s.frame_end + 1):
+    s.frame_set(f)
+    p = puntos('Cabeza').mean(0)
+    v.append([float(min(puntos(b)[:, 2].min() for b in ('BotaI', 'BotaD')))] + p.tolist())
+result = v
+''')
+    paso = max((sum((a - b) ** 2 for a, b in zip(x[1:], y[1:])) ** 0.5 for x, y in zip(v, v[1:])), default=9)
+    check('en Blender la cabeza no salta entre un clip y otro, y las botas no se hunden', len(v) == c['frames'][1]
+          and paso < 0.09 and min(x[0] for x in v) > -1e-4, [len(v), paso, min(x[0] for x in v) if v else None])
+    check('gira hacia donde se le dijo y sigue caminando hacia allá', cerca(pasos[1]['heading'], 95.7, 0.2)
+          and v[-1][1] - v[pasos[2]['frames'][1]][1] > 0.4, [pasos, v[-1:]])
 
 
 def repetir(con, antes):
