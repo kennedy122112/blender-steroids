@@ -3,6 +3,8 @@
   "scene": {
     "engine": "eevee",
     "resolution": [1000, 1000],
+    "viewTransform": "Standard",
+    "exposure": -0.3,
     "world": { "color": "#e8eaec", "strength": 0.6 }
   },
   "materials": [

@@ -5,6 +5,8 @@
     "resolution": [1200, 900],
     "fps": 24,
     "frames": [1, 96],
+    "viewTransform": "Standard",
+    "exposure": -0.7,
     "world": { "color": "#cfd6da", "strength": 0.9 }
   },
   "materials": [

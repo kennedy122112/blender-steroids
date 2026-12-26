@@ -1,7 +1,7 @@
 # blender-steroids
 
 <p align="center">
-  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.36.0-0a7bbb?style=for-the-badge">
+  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.36.1-0a7bbb?style=for-the-badge">
   <a href="https://github.com/kennedy122112/blender-steroids/actions/workflows/tests.yml"><img alt="Pruebas" src="https://img.shields.io/github/actions/workflow/status/kennedy122112/blender-steroids/tests.yml?branch=main&label=pruebas&style=for-the-badge"></a>
   <img alt="Skills" src="https://img.shields.io/badge/skills-4-5fa500?style=for-the-badge">
   <img alt="Blender" src="https://img.shields.io/badge/Blender-4.2%20%C2%B7%205.x-e87d0d?style=for-the-badge&logo=blender&logoColor=white">
@@ -17,6 +17,11 @@
 <p align="center">
   <b>Describe lo que quieres en 3D. Tu agente de IA lo modela en Blender: objetos, materiales, luces, cámara y animación reales y editables, y te enseña el render.</b><br>
   Gratis y de código abierto. Local, sin MCP y sin API key.
+</p>
+
+<p align="center">
+  <img width="720" alt="Brizna, un personaje de piel verde con un brote en la cabeza, camina hasta una tapa dorada, la recoge, la pone sobre un balde y saluda a la cámara" src="docs/imagenes/pelicula.webp"><br>
+  <sub>Una película hecha entera con blender-steroids: personaje, escenario, movimiento, gestos, seis planos y sonido. <a href="docs/imagenes/pelicula.mp4?raw=true">Descargarla con sonido</a> (MP4, 0,7 MB).</sub>
 </p>
 
 <p align="center"><sub>Proyecto independiente, no afiliado a la Blender Foundation. Blender es una marca de la Blender Foundation.</sub></p>
@@ -43,6 +48,33 @@
 - 🔍 **Lee y audita** un `.blend`: qué hay por colección, objetos sin material, escalas sin aplicar, materiales sin uso.
 
 Todo queda como escena nativa de Blender: objetos con nombre, colecciones, modificadores editables y Ctrl+Z.
+
+## 🖼️ Mira lo que hace
+
+Todos los modelos de estas imágenes son originales y están en [`examples/`](examples), para que los construyas y los cambies.
+
+**De un dibujo a un modelo 3D.** Arriba, el dibujo; abajo, el modelo.
+
+<p align="center"><img width="820" alt="Cuatro dibujos y sus modelos en 3D: una criatura morada con orejas de hoja, un conejo color menta, una regadera verde y un farol rojo con una estrella" src="docs/imagenes/dibujo-a-3d.jpg"></p>
+
+**Personajes que expresan.** Ocho de los once gestos, con parpadeo y mirada.
+
+<p align="center"><img width="820" alt="La cara de Brizna con ocho gestos: contento, riendo, sorprendido, asustado, triste, enojado, con sueño y pícaro" src="docs/imagenes/caras.jpg"></p>
+
+**Materiales, luz y movimiento.** Sin descargar texturas.
+
+<table>
+  <tr>
+    <td width="33%"><img alt="Tetera de metal cromado con asa de madera sobre un piso que la refleja" src="docs/imagenes/tetera.jpg"></td>
+    <td width="33%"><img alt="Mesa de madera con vetas y, encima, una caja azul gastada, un libro, una taza y una bola de latón" src="docs/imagenes/materiales.jpg"></td>
+    <td width="33%"><img alt="Animación: una pelota rebota, un plato cae y se asienta, y la tapa de una caja se cierra de golpe" src="docs/imagenes/caidas.webp"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Reflejos de estudio</sub></td>
+    <td align="center"><sub>Madera, metal y pintura con desgaste</sub></td>
+    <td align="center"><sub>Rebotes, caídas y golpes</sub></td>
+  </tr>
+</table>
 
 ## 🧭 Cómo funciona
 
@@ -141,7 +173,7 @@ No. Con un archivo `.blend` el agente trabaja sin interfaz, en segundo plano. Ab
 No, salvo que se lo pidas. Cada cambio en vivo deja un paso de deshacer (Ctrl+Z).
 
 **¿Sirve para esculpir o hacer personajes?**
-Está pensado para modelado por piezas (hard-surface, mobiliario, producto, maquetas, escenarios, tipografía 3D) y para iluminar, renderizar y exportar. Para lo demás el agente puede escribir código `bpy` a medida, con resultados más variables.
+Personajes sí, de estilo simple como los de arriba: hechos de piezas redondeadas, con esqueleto de dos piernas y gestos. Esculpir detalle fino o caras realistas, no. Para lo demás el agente puede escribir código `bpy` a medida, con resultados más variables.
 
 ## 🩺 Solución de problemas
 
@@ -154,12 +186,13 @@ Está pensado para modelado por piezas (hard-surface, mobiliario, producto, maqu
 | «Falta la clave del puente, o no es la de este Blender» | Cierra y vuelve a abrir Blender: crea una clave nueva. Blender y el agente tienen que correr con la misma cuenta de usuario. |
 | El puerto 9777 lo usa otro programa | Define la variable `BLENDER_STEROIDS_PORT` con otro número y reabre Blender. |
 | El agente **no conoce las skills** | Repite el paso 3 y abre una sesión nueva. |
+| «Blender terminó sin respuesta (código -11)» en Linux | Blender se cerró por un fallo suyo; `crash` dice dónde. Pasa a veces con Blender 4.2 en Ubuntu 26.04 sin tarjeta gráfica: repite el comando o usa Blender 5.2. |
 | Blender no responde | Está renderizando o espera una respuesta en un diálogo: ciérralo. |
 
 ## ⚠️ Limitaciones
 
 - Probado en Windows 11 con Blender 5.2 LTS (EEVEE, Cycles y Workbench; exportadores GLB, FBX, OBJ, STL, PLY y USD) y con Blender 4.2 LTS (pruebas, ejemplos, render, retro, Cycles, check, export, compare, walk, curvas, contour e import). Un `.blend` guardado en 5.x no abre en 4.2. Linux: lanzador, `status` y `doctor` probados en Ubuntu (WSL) sin Blender. macOS: soportado, sin probar en un equipo real.
-- El modelado declarativo cubre primitivas, mallas por vértices, texto, modificadores, materiales Principled, luces, cámaras y animación por fotogramas clave. Nodos de geometría, rigs, partículas y físicas van por código `bpy` (`exec`).
+- El modelado declarativo cubre primitivas, mallas por vértices, texto, modificadores, materiales Principled, luces, cámaras y animación por fotogramas clave. El esqueleto (`rig`) es para figuras de dos piernas. Nodos de geometría, otros rigs, partículas y físicas van por código `bpy` (`exec`).
 - `outline` convierte siluetas en piezas planas o de grosor uniforme: una sola imagen no da profundidad, así que los volúmenes se siguen modelando con primitivas.
 - `motion` hornea movimientos de un canal (oscilar, resorte, péndulo, seguir a otro, caer y rebotar, asentarse, cerrarse de golpe, deslizarse, temblar por un golpe): los golpes salen de los parámetros, no de detectar choques, y no simula tela, fluidos ni aerodinámica (eso va con la física de Blender por `exec`), y no usa modelos aprendidos.
 - Si el spec cambia la forma de un objeto, su malla se rehace y se pierden ediciones hechas a mano en ella.
@@ -240,6 +273,7 @@ El formato del spec está en [`skills/blender-model/SKILL.md`](skills/blender-mo
 | `addon/headless.py`, `addon/startup.py` | Modo sin interfaz y arranque del puente en `launch` |
 | `bin/blender_cli.py`, `bin/blender-cli.cmd`, `bin/blender-cli.ps1`, `bin/blender-cli` | El puente del agente y sus lanzadores (Windows, macOS/Linux) |
 | `skills/` | Las cuatro skills (`SKILL.md`; las técnicas largas de `blender-model` en sus `references/`) |
+| `docs/imagenes/` | Las imágenes de este README, hechas con los ejemplos |
 | `install.ps1`, `install.sh` | Instalador para todos los agentes (Windows, macOS/Linux) |
 
 ### Notas de la API de Blender aprendidas (5.2)

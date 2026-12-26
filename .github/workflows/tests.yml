@@ -23,16 +23,20 @@ jobs:
 
   blender:
     name: Blender ${{ matrix.blender }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           # la más vieja que se admite y la actual. Las sumas (linux-x64.tar.xz) son las de
           # https://download.blender.org/release/BlenderX.Y/blender-X.Y.Z.sha256
+          # 4.2 va en Ubuntu 24.04: en 26.04, sin tarjeta gráfica, se cierra solo (código -11) en 1 de cada 13 renders de una
+          # escena con personaje (31 de 400; en 24.04, 0 de 400; 5.2 en 26.04, 0 de 900)
           - blender: '4.2.23'
+            os: ubuntu-24.04
             sha256: bea0eb3146be13eae6225409a117b215184f41b7f79e799f97cb3abb8f6dc404
           - blender: '5.2.2'
+            os: ubuntu-26.04
             sha256: 84098912789dc450e95697c4184fb8a90acbe5111c2ba4aede3fecb57806a168
     env:
       BLENDER_DIR: ${{ github.workspace }}/../blender

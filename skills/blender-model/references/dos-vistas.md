@@ -78,6 +78,8 @@ tubo se mete en él, sin huecos.
   gruesos). Una parte fina y chica (una oreja vista de canto) también se separa del cuerpo.
 - **Fondo con degradado y partes claras**: el fondo se mide por fila (un estudio, una ilustración), y una
   parte clara junto a una oscura (una panza crema) cuenta entera aunque se parezca al fondo.
+- **Que los colores salgan como en el dibujo**: `"viewTransform": "Standard"` en `scene`, y si lo claro se quema, `exposure` entre
+  -0.3 y -0.7. Con `AgX` salen lavados: en Lumo, Menta y la regadera el color se aleja del dibujo el triple.
 - **Una figura completa** (`examples/pajaro.json`, un pájaro sobre una rama): cuerpo y cabeza con `views`;
   rama, cola, pico y pata con `stroke` desde el perfil; las dos patas con `stroke` + `color` desde el
   frente; ala, panza y ojos con `outline` + `color` + `inView` + `attach`; alas con `wrap: "bake"` que
