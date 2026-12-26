@@ -277,6 +277,16 @@ def not_connected():
          blenderRunning=blender_running())
 
 
+def informe_de_cierre(salida):
+    """Lo que Blender anota al cerrarse por un fallo suyo ("Writing: /tmp/x.crash.txt"): sin eso no se sabe dónde fue."""
+    m = re.search(r'^Writing: (.+\.crash\.txt)\s*$', salida, re.M)
+    try:
+        with open(m.group(1), encoding='utf-8', errors='replace') as f:
+            return f.read()[-6000:]
+    except (AttributeError, OSError):
+        return None
+
+
 def headless(cmd, args=None, file=None, save=None, timeout=None):
     exe = find_blender()
     if not exe:
@@ -298,7 +308,9 @@ def headless(cmd, args=None, file=None, save=None, timeout=None):
              '--', req_p, out_p]
     p = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
     if not os.path.exists(out_p):
-        fail('Blender terminó sin respuesta (código %d)' % p.returncode, log=(p.stdout + p.stderr)[-3000:])
+        salida = p.stdout + p.stderr
+        informe = informe_de_cierre(salida)
+        fail('Blender terminó sin respuesta (código %d)' % p.returncode, log=salida[-3000:], **({'crash': informe} if informe else {}))
     with open(out_p, encoding='utf-8') as f:
         resp = json.load(f)
     resp['mode'] = 'headless'

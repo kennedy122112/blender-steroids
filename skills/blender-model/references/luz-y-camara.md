@@ -53,6 +53,7 @@ corrido). Es buena parte de lo que hace que un movimiento parezca filmado. Ponlo
 | Se ve | Arreglo |
 |---|---|
 | El metal parece plástico o cartón | un `hdri` y gíralo con `turn`; después `reflections` |
+| Los colores salen apagados al lado del dibujo o del logo | `scene.viewTransform: "Standard"` y corrige con `exposure` (de 0 a -0.7): `AgX`, el normal, imita una foto y lava los colores planos |
 | El metal se ve negro | le falta algo claro enfrente: sube `strength` o pon una `area` grande del lado de la cámara |
 | Un brillo tapa la etiqueta o la pantalla | más `roughness` en esa cara, o mueve la luz, no la pieza |
 | Todo parece de juguete | medidas reales, una sola luz principal, colores menos saturados |

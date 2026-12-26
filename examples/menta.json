@@ -5,6 +5,7 @@
     "resolution": [1000, 1000],
     "fps": 24,
     "frames": [1, 96],
+    "viewTransform": "Standard",
     "world": { "color": "#e4e8ea", "strength": 0.5 }
   },
   "materials": [
