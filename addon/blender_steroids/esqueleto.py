@@ -5,6 +5,7 @@ con tests/test_esqueleto.py.
 
 Todo va en el espacio del personaje en reposo: mira a -Y, su izquierda (.L) es +X, arriba es +Z. El giro de
 un hueso es una matriz 3x3 en esos ejes, relativa a su padre: con todo en la identidad, está en reposo."""
+import json
 import math
 
 import numpy as np
@@ -28,7 +29,7 @@ HUESOS_BRAZO = ('upper_arm', 'forearm', 'hand')
 RIG = frozenset('name joints extra parts poses clips active collection'.split())
 EXTRA = frozenset('name parent head tail'.split())
 CLIP = frozenset('name keys interpolation walk run jump sequence'.split())
-PASO = frozenset('clip cycles pose hold blend direction'.split())
+PASO = frozenset('clip cycles to pose hold take put hand grip handle carry at blend direction'.split())
 CLAVE = frozenset('frame pose'.split())
 GIROS = frozenset('forward side turn bend move'.split())
 CAMINATA = frozenset('cycle cycles step lift bounce sway turn lean armSwing armOut elbow travel direction'.split())
@@ -50,7 +51,7 @@ _CORRER = dict(nombre='run', talon=(0.14, 0.86), abajo=46.0, arriba=8.0, pico=0.
 
 def unidad(v):
     n = float(np.linalg.norm(v))
-    return np.asarray(v, float) / n if n > 1e-12 else np.zeros(3)
+    return np.asarray(v, float) / n if n > 1e-12 else np.zeros(len(v))
 
 
 def giro(eje, grados):
@@ -71,6 +72,18 @@ def arco(a, b):
             return np.eye(3)
         eje = np.cross(a, [1, 0, 0] if abs(a[0]) < 0.9 else [0, 1, 0])
     return giro(eje, math.degrees(math.atan2(s, c)))
+
+
+def doblar(a, b, l1, l2, polo):
+    """Dos huesos de largo l1 y l2 desde `a` hasta `b`, doblados hacia `polo`: (la articulación del medio, hasta dónde
+    llega, lo que faltó)."""
+    v = b - a
+    largo = float(np.linalg.norm(v))
+    d = min(max(largo, abs(l1 - l2) + 1e-6), (l1 + l2) * (1 - 1e-7))
+    u = unidad(v)
+    q = unidad(polo - u * float(polo @ u))
+    x = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
+    return a + u * x + q * math.sqrt(max(l1 * l1 - x * x, 0.0)), a + u * d, max(0.0, largo - d)
 
 
 def suave(t):
@@ -223,28 +236,32 @@ class Esqueleto:
         return sum(float(np.linalg.norm(self.h[n + '.' + l]['tail'] - self.h[n + '.' + l]['head']))
                    for n in ('thigh', 'shin'))
 
-    def pierna(self, l, g_cadera, cadera, tobillo, g_pie):
+    def pierna(self, l, g_cadera, cadera, tobillo, g_pie, abre=0.0):
         """Los giros locales de muslo, pierna y pie para que, con la articulación de la cadera en `cadera`,
         el tobillo quede en `tobillo` y el pie con el giro global `g_pie`. Devuelve ({hueso: giro}, lo que
         faltó para llegar)."""
         m, p = self.h['thigh.' + l], self.h['shin.' + l]
-        l1, l2 = np.linalg.norm(m['tail'] - m['head']), np.linalg.norm(p['tail'] - p['head'])
-        # hacia dónde dobla la rodilla: como está modelada; si la pierna es recta, adelante
+        l1, l2 = self.largo('thigh.' + l), self.largo('shin.' + l)
+        # hacia dónde dobla la rodilla: como está modelada; si la pierna es recta, adelante; y `abre` grados hacia afuera
         eje = unidad(p['tail'] - m['head'])
         polo = (m['tail'] - m['head']) - eje * float((m['tail'] - m['head']) @ eje)
         if np.linalg.norm(polo) < 0.02 * (l1 + l2) or polo @ ADELANTE < 0:
             polo = ADELANTE
-        v = tobillo - cadera
-        largo = float(np.linalg.norm(v))
-        d = min(max(largo, abs(l1 - l2) + 1e-6), (l1 + l2) * (1 - 1e-7))
-        u = unidad(v)
-        q = g_cadera @ polo
-        q = unidad(q - u * float(q @ u))
-        a = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
-        rodilla = cadera + u * a + q * math.sqrt(max(l1 * l1 - a * a, 0.0))
-        gm = arco(g_cadera @ self.dir['thigh.' + l], rodilla - cadera) @ g_cadera
-        gp = arco(gm @ self.dir['shin.' + l], cadera + u * d - rodilla) @ gm
-        return {'thigh.' + l: g_cadera.T @ gm, 'shin.' + l: gm.T @ gp, 'foot.' + l: gp.T @ g_pie}, max(0.0, largo - d)
+        if abre:                                     # agachado, las rodillas van adelante aunque la cadera se incline
+            polo = g_cadera.T @ giro(ARRIBA, abre if l == 'L' else -abre) @ ADELANTE
+        rodilla, llega, falta = doblar(cadera, tobillo, l1, l2, g_cadera @ polo)
+        return self.estirar(('thigh.' + l, 'shin.' + l, 'foot.' + l), g_cadera, cadera, rodilla, llega, g_pie), falta
+
+    def largo(self, n):
+        return float(np.linalg.norm(self.h[n]['tail'] - self.h[n]['head']))
+
+    def estirar(self, nombres, g_padre, a, medio, b, g_punta):
+        """Los giros locales de tres huesos seguidos (muslo, pierna y pie, o los del brazo) para que vayan de `a` a `medio`
+        y a `b`, y el último con el giro global `g_punta`."""
+        x, y, z = nombres
+        gx = arco(g_padre @ self.dir[x], medio - a) @ g_padre
+        gy = arco(gx @ self.dir[y], b - medio) @ gx
+        return {x: g_padre.T @ gx, y: gx.T @ gy, z: gy.T @ g_punta}
 
 
 def _pose_completa(esq, pose):
@@ -626,9 +643,14 @@ class _Toma:
         return [(dict(g, root=r @ g.get('root', np.eye(3))), dict(m, root=r @ (h + m.get('root', np.zeros(3))) + t - h))
                 for _, g, m in fotos]
 
-    def poner(self, fotos, pisan, mira=None, blend=None):
-        """Agrega un clip donde terminó el anterior, mirando a `mira` (grados; None = como venía). Devuelve en qué
-        fotogramas quedó."""
+    def lugar_actual(self):
+        """(punto [x, y] del piso, hacia dónde mira) donde terminó lo último."""
+        en = self.esq.h['root']['head'][:2]
+        return (en + self.fotos[-1][1]['root'][:2], _mira(self.fotos[-1][0]['root'])) if self.fotos else (en, 0.0)
+
+    def poner(self, fotos, pisan, mira=None, blend=None, donde=None):
+        """Agrega un clip donde terminó el anterior, mirando a `mira` (grados; None = como venía), o con el personaje parado
+        justo en `donde` [x, y]. Devuelve en qué fotogramas quedó."""
         propio = _mira(fotos[0][1].get('root', np.eye(3)))
         if not self.fotos:
             nuevos = self.corrido(fotos, 0.0 if mira is None else mira - propio, np.zeros(3))
@@ -643,12 +665,14 @@ class _Toma:
             g0 = fotos[0][1]
             media = {n: mezcla(ga.get(n, np.eye(3)), g0.get(n, np.eye(3)), 0.5) for n in self.esq.h if n not in piernas}
             self.poner([(1, media, {})], None, venia + gira / 2, blend and max(1, blend // 2))
-            return self.poner(fotos, pisan, mira, blend and max(1, blend - blend // 2))
+            return self.poner(fotos, pisan, mira, blend and max(1, blend - blend // 2), donde)
         nuevos = self.corrido(fotos, mira - propio, np.zeros(3))
         a, b = self.apoyos(ga, ma), self.apoyos(*nuevos[0])
         en_piso = [l for l in LADOS if a[l][2] < 1e-3 and b[l][2] < 1e-3]
         lleva = {l: (a[l][0] - b[l][0]) * [1, 1, 0] for l in LADOS}
-        if len(en_piso) == 2 and abs(gira) > 20:
+        if donde is not None:
+            t = np.append(donde - self.esq.h['root']['head'][:2] - nuevos[0][1]['root'][:2], 0.0)
+        elif len(en_piso) == 2 and abs(gira) > 20:
             # al girar da un paso con cada pie, alrededor del punto que está entre los dos tobillos
             fa, fb = self.esq.fk(ga, ma), self.esq.fk(*nuevos[0])
             t = sum(fa['foot.' + l][1] - fb['foot.' + l][1] for l in LADOS) / 2 * [1, 1, 0]
@@ -665,7 +689,8 @@ class _Toma:
         if blend is None:
             igual = not pasos and all(abs(ga.get(n, np.eye(3)) - nuevos[0][0].get(n, np.eye(3))).max() < 1e-3 for n in self.esq.h) \
                 and np.linalg.norm(ma.get('hips', np.zeros(3)) - nuevos[0][1].get('hips', np.zeros(3))) < 1e-3 * self.L
-            blend = 0 if igual else max(2, round((0.3, 0.42, 0.75)[len(pasos)] * self.fps))
+            dos = 0.55 if donde is not None and abs(gira) < 20 else 0.75
+            blend = 0 if igual else max(2, round((0.3, 0.42, dos)[len(pasos)] * self.fps))
         if len(pasos) == 2:                          # girando a su izquierda, abre primero el izquierdo
             primero = ('L' if gira > 0 else 'R') if abs(gira) > 20 else max(pasos, key=lambda l: np.linalg.norm(b[l][0] - a[l][0]))
             pasos.sort(key=lambda l: l != primero)
@@ -767,41 +792,106 @@ class _Toma:
             self.apoyo.append(apoya)
 
 
-def secuencia(esq, clip, clips, poses, suelas=None, fps=24):
+def _hasta(toma, clip, k, cycles, meta, junta, blend, suelas, fps):
+    """Camina (o corre) hasta que el personaje quede en `meta` [x, y]: tantos ciclos como hagan falta, con el paso ajustado.
+    Con `junta` se queda un poco antes: termina con un pie adelante, y el paso siguiente es el que los junta ahí.
+    Devuelve lo que `poner` y la info del clip, o None si ya está ahí."""
+    w = {x: v for x, v in clip[k].items() if x not in ('cycles', 'direction', 'travel')}
+    antes = list(toma.fotos), list(toma.apoyo)
+    normal = 2 * float(w.get('step') or (_ANDAR if k == 'walk' else _CORRER)['step'] * toma.L)
+    d = np.asarray(meta, float) - toma.lugar_actual()[0]
+    if np.linalg.norm(d) < 0.3 * normal:
+        return None
+    antes_de = 0.36 if junta else 0.0                # en zancadas: lo que el pie de adelante va delante del cuerpo
+    n = int(cycles or max(1, math.ceil(np.linalg.norm(d) / normal - antes_de - 0.15)))
+    # dónde arranca depende del enlace, que mueve los pies: se prueba y se corrige lo que falte
+    va = d
+    for _ in range(4):
+        toma.fotos, toma.apoyo = list(antes[0]), list(antes[1])
+        paso = float(np.linalg.norm(va)) / (2 * (n + antes_de))
+        fotos, info = MARCHAS[k](toma.esq, dict(w, cycles=n, step=paso), suelas, fps)
+        en = toma.poner(fotos, info['_apoyo'], _direccion(va), blend)
+        falta = np.asarray(meta, float) - unidad(va) * 2 * paso * antes_de - toma.lugar_actual()[0]
+        if np.linalg.norm(falta) < 1e-3 * toma.L:
+            break
+        va = va + falta
+    return en, info
+
+
+def secuencia(esq, clip, clips, poses, suelas=None, fps=24, manos=None):
     """Una toma: los clips de `sequence` uno detrás de otro, cada uno donde terminó el anterior, con un enlace en el que
-    los pies no patinan. Devuelve (fotogramas, info, avisos)."""
+    los pies no patinan. `manos`: lo que toma y deja (manos.py). Devuelve (fotogramas, info, avisos)."""
     toma, hechos, avisos, fijo = _Toma(esq, suelas, fps), [], [], True
-    por = {c['name']: c for c in clips}
-    for p in clip['sequence']:
-        p = {'clip': p} if isinstance(p, str) else p
+    por, plan = {c['name']: c for c in clips}, None
+    pasos = [{'clip': p} if isinstance(p, str) else p for p in clip['sequence']]
+    for i, p in enumerate(pasos):
         que = p.get('clip') or (p['pose'] if isinstance(p.get('pose'), str) else 'pose')
-        if 'clip' in p:
+        extra, info = {}, None
+        d = p.get('direction')
+        if 'take' in p or 'put' in p:
+            que = 'take' if 'take' in p else 'put'
+            if not toma.fotos:                       # empieza de pie, donde está modelado
+                toma.poner([(1,) + manos.c.agachado(0.0, 0.0)], None, _direccion(d) if d else None)
+            lugar, venia = toma.lugar_actual()
+            if plan is None or plan['paso'] is not p:
+                plan = manos.planear(p, lugar, venia)
+            lejos = float(np.linalg.norm(plan['pie'] - lugar))
+            if lejos > 1.3 * toma.L:
+                raise SpecInvalido('%s: para alcanzarla tiene que pararse en [%.2f, %.2f] y está a %.2f m de ahí: antes pon un paso que '
+                                   'camine hasta ella, { "clip": …, "to": %s }'
+                                   % (plan['que'], *plan['pie'], lejos, json.dumps(p.get('take') or p.get('at'), ensure_ascii=False)))
+            desde, hasta = toma.poner(manos.cuerpo(plan), None, plan['mira'], p.get('blend'), plan['pie'])
+            extra = manos.anotar(plan, desde)
+            que = '%s %s' % (que, plan['cosa'])
+        elif 'clip' in p:
             c = por[p['clip']]
             k = next((k for k in ('walk', 'run', 'jump') if k in c), None)
-            if k and p.get('cycles'):
-                c = dict(c, **{k: dict(c[k], cycles=p['cycles'])})
+            if p.get('to') is not None:
+                lugar, venia = toma.lugar_actual()
+                sigue = pasos[i + 1] if i + 1 < len(pasos) else {}
+                if 'take' in sigue or 'put' in sigue:
+                    plan = manos.planear(sigue, lugar, venia)
+                    meta = plan['pie']
+                else:
+                    meta = manos.cerca_de(p['to'], lugar) if manos else np.asarray(p['to'][:2], float)
+                r = _hasta(toma, c, k, p.get('cycles'), meta, 'take' in sigue or 'put' in sigue, p.get('blend'), suelas, fps)
+                if r is None:                        # lo que sigue lo acomoda, con un paso
+                    if plan is None or plan['paso'] is not sigue:
+                        avisos.append('ya está donde lo manda to: el paso «%s» no hizo falta' % que)
+                    continue
+                (desde, hasta), info = r
+            else:
+                if k and p.get('cycles'):
+                    c = dict(c, **{k: dict(c[k], cycles=p['cycles'])})
+                d = d or (c[k].get('direction') if k else None)
+                fotos, info, av = fotogramas(esq, c, clips, poses, suelas, fps)
+                avisos += [a for a in av if a not in avisos]
+                desde, hasta = toma.poner(fotos, info and info['_apoyo'], _direccion(d) if d else None, p.get('blend'))
         else:
-            n, k = int(p.get('hold') or 1), None
+            n = int(p.get('hold') or 1)
             c = {'name': que, 'keys': [{'frame': f, 'pose': p['pose']} for f in sorted({1, n})]}
-        fotos, info, av = fotogramas(esq, c, clips, poses, suelas, fps)
-        avisos += [a for a in av if a not in avisos]
-        d = p.get('direction') or (c[k].get('direction') if k else None)
-        desde, hasta = toma.poner(fotos, info and info['_apoyo'], _direccion(d) if d else None, p.get('blend'))
-        giros, mueve = toma.fotos[-1]
-        en = (esq.h['root']['head'] + mueve['root'])[:2]
-        r = {'clip': que, 'frames': [desde, hasta], 'position': [round(float(x), 3) for x in en], 'heading': round(_mira(giros['root']), 1)}
+            fotos, _, av = fotogramas(esq, c, clips, poses, suelas, fps)
+            avisos += [a for a in av if a not in avisos]
+            desde, hasta = toma.poner(fotos, None, _direccion(d) if d else None, p.get('blend'))
+        en, mira = toma.lugar_actual()
+        r = {'clip': que, 'frames': [desde, hasta], 'position': [round(float(x), 3) for x in en], 'heading': round(mira, 1), **extra}
         if info:
             fijo &= info['_fijo']
             r.update({x: round(info[x] + desde - 1, 2) for x in ('takeoffFrame', 'landingFrame') if x in info})
         hechos.append(r)
-    return [(i + 1, g, m) for i, (g, m) in enumerate(toma.fotos)], \
-        {'steps': hechos, '_apoyo': toma.apoyo, '_borde': toma.pies.borde, '_fijo': fijo, '_cicla': None}, avisos
+    info = {'steps': hechos, '_apoyo': toma.apoyo, '_borde': toma.pies.borde, '_fijo': fijo, '_cicla': None}
+    if manos and manos.hechos:
+        falta = manos.brazos(toma.fotos)
+        if falta > 0.002 * toma.L:
+            avisos.append('a la mano le faltan %.3f m para seguir tocando lo que lleva' % falta)
+        info['_manos'] = manos.hechos
+    return [(i + 1, g, m) for i, (g, m) in enumerate(toma.fotos)], info, avisos
 
 
-def fotogramas(esq, clip, clips=(), poses=None, suelas=None, fps=24):
+def fotogramas(esq, clip, clips=(), poses=None, suelas=None, fps=24, manos=None):
     """(fotogramas, info o None, avisos) de cualquier clip."""
     if 'sequence' in clip:
-        return secuencia(esq, clip, clips, poses or {}, suelas, fps)
+        return secuencia(esq, clip, clips, poses or {}, suelas, fps, manos)
     anda = marcha(esq, clip, suelas, fps)
     if anda:
         return anda + ([],)
@@ -958,7 +1048,7 @@ def revisar(spec, objetos, mallas, texto='spec'):
         if len(que) != 1:
             r.error(en, 'lleva keys (poses), walk (caminar), run (correr), jump (saltar) o sequence (varios seguidos), uno solo')
         elif que[0] == 'sequence':
-            _revisar_secuencia(r, c, en, spec['clips'], poses if isinstance(poses, dict) else {}, antes)
+            _revisar_secuencia(r, c, en, spec['clips'], poses if isinstance(poses, dict) else {}, antes, spec['parts'])
         elif que[0] in MARCHAS:
             _revisar_marcha(r, c[que[0]], '%s %s' % (en, que[0]), que[0])
         else:
@@ -986,36 +1076,108 @@ def _revisar_claves(r, clip, en, poses, huesos_):
         r.error(en, 'hacen falta al menos dos keys')
 
 
-def _revisar_secuencia(r, clip, en, clips, poses, huesos_):
+def _revisar_secuencia(r, clip, en, clips, poses, huesos_, partes):
     if not isinstance(clip['sequence'], list) or not clip['sequence']:
         r.error(en, 'sequence es la lista de clips, en orden')
         return
     por = {c['name']: c for c in clips if isinstance(c, dict) and isinstance(c.get('name'), str)}
     sirven = [n for n, c in por.items() if 'sequence' not in c]
+    lleva = {}                                       # {cosa: la mano que pidió, o None}
     for i, p in enumerate(clip['sequence']):
         donde = '%s sequence[%d]' % (en, i)
         p = {'clip': p} if isinstance(p, str) else p
         if not r.dic(p, donde, PASO):
             continue
-        if ('clip' in p) == ('pose' in p):
-            r.error(donde, 'lleva clip (el nombre de otro clip) o pose, uno de los dos')
+        que = [k for k in ('clip', 'pose', 'take', 'put') if k in p]
+        if len(que) != 1:
+            r.error(donde, 'lleva clip (el nombre de otro clip), pose, take (tomar algo) o put (dejarlo), uno solo')
         elif 'clip' in p:
             if p['clip'] not in sirven:
                 r.error(donde, 'no hay un clip «%s»%s' % (p['clip'], parecida(p['clip'], sirven)) if p['clip'] not in list(por)
                         else 'una sequence no puede llevar otra sequence')
-            elif p.get('cycles') is not None and not {'walk', 'run'} & set(por[p['clip']]):
-                r.error(donde, 'cycles es para clips de walk o run')
+            elif not {'walk', 'run'} & set(por[p['clip']]):
+                for k in ('cycles', 'to'):
+                    if p.get(k) is not None:
+                        r.error(donde, '%s es para clips de walk o run' % k)
+            elif p.get('to') is not None:
+                if p.get('direction') is not None:
+                    r.error(donde, 'con to va derecho hacia ahí: sobra direction')
+                _revisar_lugar(r, p['to'], donde + ' to')
             if 'hold' in p:
                 r.error(donde, 'hold es cuánto dura una pose; un clip dura lo suyo')
-        elif isinstance(p['pose'], str):
-            if p['pose'] not in poses and p['pose'] not in REPOSO:
-                r.error(donde, 'no hay una pose «%s»%s' % (p['pose'], parecida(p['pose'], list(poses) + list(REPOSO))))
+            for n in lleva:
+                _revisar_ocupada(r, por.get(p['clip']) if p['clip'] in sirven else None, poses, n, lleva[n], donde)
+        elif 'pose' in p:
+            if isinstance(p['pose'], str):
+                if p['pose'] not in poses and p['pose'] not in REPOSO:
+                    r.error(donde, 'no hay una pose «%s»%s' % (p['pose'], parecida(p['pose'], list(poses) + list(REPOSO))))
+            else:
+                _revisar_pose(r, p['pose'], huesos_, donde)
         else:
-            _revisar_pose(r, p['pose'], huesos_, donde)
+            _revisar_agarre(r, p, que[0], donde, huesos_, partes, lleva)
+        for k, de in (('to', 'clip'), ('hand', 'take'), ('grip', 'take'), ('handle', 'take'), ('carry', 'take'), ('at', 'put')):
+            if len(que) == 1 and que[0] != de and p.get(k) is not None:
+                r.error(donde, '%s va en un paso de %s' % (k, de))
         for k, minimo in (('cycles', 1), ('hold', 1), ('blend', 0)):
             if p.get(k) is not None:
                 _numero(r, p[k], '%s %s' % (donde, k), minimo)
         _revisar_direccion(r, p.get('direction'), donde)
+
+
+def _revisar_lugar(r, v, donde, puntos=(2, 3)):
+    """El nombre de un objeto, o un punto."""
+    if isinstance(v, str):
+        r.existe(v, donde, 'lugar')
+    elif not (isinstance(v, list) and len(v) in puntos and all(_numero(r, c, donde) for c in v)):
+        r.error(donde, 'es el nombre de un objeto, [x, y] o [x, y, z], no %r' % (v,))
+
+
+def _revisar_agarre(r, p, que, donde, huesos_, partes, lleva):
+    n = p[que]
+    if not isinstance(n, str) or not n:
+        r.error(donde, '%s es el nombre del objeto' % que)
+        return
+    r.existe(n, donde, que)
+    if 'hand.L' not in huesos_:
+        r.error(donde, 'para tomar algo hacen falta brazos: pon shoulder, elbow, wrist y hand en joints')
+    if que == 'put':
+        if n not in lleva:
+            r.error(donde, 'no lleva «%s»: antes va un paso take' % n)
+        lleva.pop(n, None)
+        if p.get('at') is not None:
+            _revisar_lugar(r, p['at'], donde + ' at')
+            if p['at'] == n:
+                r.error(donde, 'at es sobre qué dejarla: no puede ser ella misma')
+        return
+    if n in lleva:
+        r.error(donde, 'ya lleva «%s»' % n)
+    if n in partes:
+        r.error(donde, '«%s» es una pieza del personaje (está en parts): no puede tomarla' % n)
+    for k, sirve in (('hand', ('L', 'R', 'both')), ('grip', ('top', 'side'))):
+        if p.get(k) is not None and p[k] not in sirve:
+            r.error(donde, '%s es %s, no %r' % (k, ' o '.join('"%s"' % x for x in sirve), p[k]))
+    for k in ('handle', 'carry'):
+        if p.get(k) is not None:
+            _punto(r, p[k], '%s %s' % (donde, k))
+    if p.get('handle') is not None and p.get('hand') == 'both':
+        r.error(donde, 'handle es un solo punto: va con una mano')
+    if p.get('hand') in LADOS and p['hand'] in lleva.values() or 'both' in lleva.values():
+        r.error(donde, 'esa mano ya lleva otra cosa: déjala antes con put')
+    lleva[n] = p.get('hand')
+
+
+def _revisar_ocupada(r, clip, poses, cosa, mano, donde):
+    """Un clip de poses que mueve el brazo que lleva algo no se va a ver."""
+    if not clip or 'keys' not in clip or mano not in ('L', 'R', 'both') or not isinstance(clip['keys'], list):
+        return
+    for k in clip['keys']:
+        p = k.get('pose') if isinstance(k, dict) else None
+        p = poses.get(p) if isinstance(p, str) else p
+        for h in p if isinstance(p, dict) else ():
+            if h[-2:] in ('.L', '.R') and h[:-2] in HUESOS_BRAZO and mano in (h[-1], 'both') and isinstance(p[h], dict) \
+                    and max([abs(x) for x in p[h].values() if isinstance(x, (int, float))] or [0]) > 25:
+                r.avisos.append('%s: «%s» mueve %s, pero esa mano lleva «%s»: no se va a ver. Usa la otra' % (donde, clip['name'], h, cosa))
+                return
 
 
 def _revisar_direccion(r, d, en):

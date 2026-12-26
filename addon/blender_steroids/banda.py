@@ -11,8 +11,9 @@ from . import ops, sonido as S, validar
 
 def _golpes(o):
     """[(fotograma, velocidad)] de los movimientos de un objeto. El mismo golpe puede estar en dos canales (un plato cae en
-    `location` y se mece en `rotation`): cuenta una vez."""
-    todos = sorted((f, v) for r in json.loads(o.get('bs_motion', '{}')).values() for f, v in r.get('hits', []))
+    `location` y se mece en `rotation`): cuenta una vez. También cuando un personaje lo deja en algún sitio."""
+    todos = sorted([(f, v) for r in json.loads(o.get('bs_motion', '{}')).values() for f, v in r.get('hits', [])]
+                   + [tuple(x) for x in json.loads(o.get('bs_puesto', '[]'))])
     out = []
     for f, v in todos:
         if out and f - out[-1][0] < 0.1:
@@ -97,7 +98,7 @@ def op_sound(args):
             else:
                 ms = [m + (None,) for m in _golpes(o)]
                 if not ms:
-                    raise ValueError('%s no golpea nada: necesita un motion fall, rock o snap, o los fotogramas en at' % donde)
+                    raise ValueError('%s no golpea nada: necesita un motion fall, rock o snap, que un personaje lo deje (put), o los fotogramas en at' % donde)
             dentro = sorted(m for m in ms if f0 <= m[0] < f1 + 1)
             if not dentro:
                 avisos.append('%s: no suena nada entre los fotogramas %d y %d' % (donde, f0, f1))

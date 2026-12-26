@@ -1,0 +1,9 @@
+{
+  "room": "small",
+  "ambience": "room",
+  "tracks": [
+    { "object": "Tapa", "sound": "metal", "on": "wood", "gain": -8 },
+    { "object": "EsqueletoBrizna", "sound": "step", "on": "wood" },
+    { "object": "ManoD", "sound": "cloth", "gain": 6 }
+  ]
+}

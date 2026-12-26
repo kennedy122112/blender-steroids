@@ -7,7 +7,7 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 from . import esqueleto as E
-from . import choques, ops, superficies, validar
+from . import choques, manos as M, ops, superficies, validar
 
 MODIFICADOR = 'bs_rig'
 _EN_REPOSO = []                                      # lo que `en_reposo` tiene que devolver a su sitio
@@ -110,11 +110,11 @@ def _poner_huesos(arm, lista):
             b.head, b.tail = Vector(h['head']), Vector(h['tail'])
             d = E.unidad(h['tail'] - h['head'])
             # el eje X del hueso queda de lado: doblar un codo o una rodilla a mano es girar en X
-            b.align_roll(Vector((0, 0, 1) if abs(d[1]) > 0.7 else (0, -1, 0)))
+            b.align_roll(Vector(h['arriba']) if 'arriba' in h else Vector((0, 0, 1) if abs(d[1]) > 0.7 else (0, -1, 0)))
             if h['parent']:
                 b.parent = eb[h['parent']]
                 b.use_connect = h['name'] != 'hips' and (b.head - b.parent.tail).length < 1e-6
-            b.use_deform = h['name'] != 'root'
+            b.use_deform = h['name'] != 'root' and 'arriba' not in h
     for pb in arm.pose.bones:
         pb.rotation_mode = 'QUATERNION'
         pb.matrix_basis = Matrix()
@@ -267,7 +267,8 @@ def _sueltas(arm):
         p = o
         while p is not None and p != arm:
             p = p.parent
-        if p is None and o.type in ('MESH', 'CURVE', 'FONT') and not o.hide_render and o.display_type not in ('WIRE', 'BOUNDS'):
+        if p is None and 'bs_agarra' not in o and o.type in ('MESH', 'CURVE', 'FONT') and not o.hide_render \
+                and o.display_type not in ('WIRE', 'BOUNDS'):
             out.append(o.name)
     return out
 
@@ -300,6 +301,7 @@ def _hornear(arm, nombre, fotos):
     reposo = {pb.name: pb.bone.matrix_local.to_3x3() for pb in arm.pose.bones}
     quietos = {n for n in reposo if all(n not in g or abs(g[n] - E.np.eye(3)).max() < 1e-9 for _, g, _ in fotos)}
     movidos = {n for _, _, m in fotos for n in m}
+    viajan = ['root', 'hips'] + [n for n in reposo if n.startswith(M.HUESO)]
     antes = {}
     for f, giros, mueve in fotos:
         for pb in arm.pose.bones:
@@ -314,7 +316,7 @@ def _hornear(arm, nombre, fotos):
             antes[n] = q
             pb.rotation_quaternion = q
             pb.keyframe_insert('rotation_quaternion', frame=f, group=n)
-        for n in ('root', 'hips'):
+        for n in viajan:
             if n in movidos or f == fotos[0][0]:
                 pb = arm.pose.bones[n]
                 pb.location = reposo[n].inverted() @ Vector([float(c) for c in mueve.get(n, (0, 0, 0))])
@@ -400,13 +402,14 @@ def _fps():
     return r.fps / r.fps_base
 
 
-def _clips(arm, esq, spec, avisos):
-    s, hechos, acciones, rangos, pasos = ops._scene(), [], {}, {}, {}
+def _clips(arm, esq, spec, avisos, manos):
+    s, hechos, acciones, rangos, pasos, tomas = ops._scene(), [], {}, {}, {}, {}
     suelas = _suelas(esq, arm, spec['parts'])
     listos = []
     for c in spec.get('clips') or []:
         try:
-            fotos, info, av = E.fotogramas(esq, c, spec['clips'], spec.get('poses'), suelas, _fps())
+            fotos, info, av = E.fotogramas(esq, c, spec['clips'], spec.get('poses'), suelas, _fps(),
+                                         M.Manos(*manos, _fps()) if manos else None)
         except validar.SpecInvalido as e:            # a esta altura la escena ya cambió: no es un error de revisión
             raise ValueError(str(e))
         if 'sequence' not in c:                      # lo de los clips que lleva ya se dijo en cada uno
@@ -423,13 +426,23 @@ def _clips(arm, esq, spec, avisos):
         if info:
             r.update({k: v for k, v in info.items() if not k.startswith('_')})
             r.update(_medir(arm, esq, fotos, info, suelas))
+            tomas[nombre] = info.get('_manos') or []
         pasos[a.name] = E.pisadas(esq, fotos, suelas, info)
         if pasos[a.name]:
             r['footsteps'] = pasos[a.name]
+        _desatar(arm)
+        _atar(arm, tomas.get(nombre) or [])
         # de lo que se repite basta un ciclo; lo demás se mira entero, con el último fotograma incluido
         fin = fotos[0][0] + info['_cicla'] if info and info['_cicla'] else fotos[-1][0]
-        r['collisions'] = revision.medir(range(fotos[0][0], fin + 1))
-        avisos += ['clip «%s»: %s' % (nombre, choques.texto(c)) for c in r['collisions'] if not c['joined']]
+        r['collisions'] = revision.medir(range(fotos[0][0], fin + 1), _agarradas(spec['parts'], info))
+        sueltos, suyos = [c for c in r['collisions'] if not c['joined']], []
+        if tomas.get(nombre):                        # agachado del todo se le juntan piezas suyas, y no hay pose que corregir
+            suyos = [c for c in sueltos if _al_agacharse(c, tomas[nombre], arm)]
+            if suyos:
+                avisos.append('clip «%s»: al agacharse a tomar o dejar algo, se le encima un poco %s. Míralo en el fotograma %d; con la cosa '
+                              'más alta (sobre una mesa) se agacha menos' % (nombre, ', '.join('«%s» con «%s»' % (c['object'], c['into'])
+                                                                                               for c in suyos[:3]), suyos[0]['worst']))
+        avisos += ['clip «%s»: %s' % (nombre, choques.texto(c)) for c in sueltos if c not in suyos]
         hechos.append(r)
     arm['bs_pasos'] = json.dumps(pasos, ensure_ascii=False)    # los lee `sound`
     if acciones:
@@ -438,6 +451,8 @@ def _clips(arm, esq, spec, avisos):
             _pista(arm, a, rangos[n][0])
         activo = spec.get('active') or listos[0][0]
         _usar(arm.animation_data, acciones[activo])
+        _desatar(arm)
+        _atar(arm, tomas.get(activo) or [])
         s.frame_start, s.frame_end = rangos[activo]
         if (next(i for n, _, i in listos if n == activo) or {}).get('_cicla'):
             s.frame_end -= 1                         # la última clave repite la primera: al reproducir en bucle no se ve doble
@@ -448,9 +463,188 @@ def _clips(arm, esq, spec, avisos):
     return hechos, None
 
 
+# ----------------------------------------------------------------------------------- lo que toma y deja
+
+def _atadura(arm):
+    return 'bs_lleva_' + arm.name
+
+
+def _desatar(arm):
+    """Suelta lo que llevaba un rig anterior: cada cosa vuelve a donde la pone la escena."""
+    for o in bpy.data.objects:
+        if o.get('bs_agarra') != arm.name:
+            continue
+        for c in [c for c in o.constraints if c.name.startswith(_atadura(arm))]:
+            bag = ops._fcurve_bag(o)
+            for fc in [fc for fc in (bag.fcurves if bag else []) if fc.data_path == 'constraints["%s"].influence' % c.name]:
+                bag.fcurves.remove(fc)
+            o.constraints.remove(c)
+        for k in ('bs_agarra', 'bs_puesto'):
+            if k in o:
+                del o[k]
+    arm.pop('bs_lleva', None)
+
+
+def _atar(arm, agarres):
+    """Desde que la toma, cada cosa va con su hueso `lleva_…`; hasta entonces, con su propia animación. Al dejarla sigue con
+    el hueso, que se queda quieto donde la dejó."""
+    cosas = {}
+    for ag in agarres:
+        cosas.setdefault(ag['cosa'], []).append(ag)
+    if not cosas:
+        return
+    for n, ags in cosas.items():
+        o = bpy.data.objects[n]
+        o['bs_agarra'] = arm.name
+        for tipo in ('COPY_LOCATION', 'COPY_ROTATION'):
+            c = o.constraints.new(tipo)
+            c.name = '%s %s' % (_atadura(arm), tipo[5:].lower())
+            c.target, c.subtarget = arm, M.HUESO + n
+            for f, v in ((ags[0]['toma'] - 1, 0.0), (ags[0]['toma'], 1.0)):
+                c.influence = v
+                c.keyframe_insert('influence', frame=f)
+        for fc in ops._fcurve_bag(o).fcurves:
+            if fc.data_path.startswith('constraints["' + _atadura(arm)):
+                for k in fc.keyframe_points:
+                    k.interpolation = 'CONSTANT'
+        # apoyar algo con cuidado: un golpecito, para `sound`
+        puesto = [[ag['llega'], 0.35] for ag in ags if ag['a']]
+        if puesto:
+            o['bs_puesto'] = json.dumps(puesto)
+    arm['bs_lleva'] = json.dumps([{'object': n, 'frame': ags[0]['toma'], 'at': [float(x) for x in ags[0]['de'][0]],
+                                   'axes': [[float(x) for x in f] for f in ags[0]['matriz'][0]]} for n, ags in cosas.items()], ensure_ascii=False)
+
+
+@contextlib.contextmanager
+def colgadas(objetos):
+    """Para exportar: lo que toma un personaje cuelga de su hueso `lleva_…` mientras dura. Ni el GLB ni el FBX entienden de
+    ataduras que se activan a mitad de la animación; así va en todos los clips, y antes de que lo tome está en su sitio."""
+    antes = []
+    for arm in [o for o in objetos if _es_rig(o) and 'bs_lleva' in o]:
+        for x in json.loads(arm['bs_lleva']):
+            o, b = bpy.data.objects.get(x['object']), arm.data.bones.get(M.HUESO + x['object'])
+            if o is None or b is None:
+                continue
+            ad = o.animation_data
+            antes.append((o, o.parent, o.parent_type, o.parent_bone, o.matrix_parent_inverse.copy(), o.matrix_basis.copy(), ad and ad.action,
+                          ad and getattr(ad, 'action_slot', None), [(c, c.mute) for c in o.constraints]))
+            if ad:
+                ad.action = None
+            for c in o.constraints:
+                c.mute = True
+            o.parent, o.parent_type, o.parent_bone = arm, 'BONE', b.name
+            o.matrix_parent_inverse = (b.matrix_local @ Matrix.Translation((0, b.length, 0))).inverted()
+            o.matrix_basis = Matrix.Translation(x['at']) @ Matrix(x['axes']).to_4x4()
+    _capas().update()
+    try:
+        yield
+    finally:
+        for o, padre, tipo, hueso, inv, base, accion, ranura, mudas in antes:
+            o.parent, o.parent_type = padre, tipo
+            o.parent_bone = hueso
+            o.matrix_parent_inverse, o.matrix_basis = inv, base
+            if accion:
+                o.animation_data.action = accion
+                if ranura:
+                    o.animation_data.action_slot = ranura
+            for c, m in mudas:
+                c.mute = m
+        _capas().update()
+
+
+def _agarradas(partes, info):
+    """Los pares {pieza de la mano o de la manga, cosa} que se tocan a propósito."""
+    out = set()
+    for ag in (info or {}).get('_manos') or []:
+        cosa = [o for o in [bpy.data.objects[ag['cosa']]] + list(bpy.data.objects[ag['cosa']].children_recursive)]
+        for l in ag['hands']:
+            for n, b in partes.items():
+                if {'hand.' + l, 'forearm.' + l} & set(b if isinstance(b, list) else [b]):
+                    out |= {frozenset((x.name, o.name)) for x in [bpy.data.objects[n]] + list(bpy.data.objects[n].children_recursive) for o in cosa}
+    return out
+
+
+def _al_agacharse(c, agarres, arm):
+    """¿Es un choque entre dos piezas del personaje, y solo mientras se agacha a tomar o dejar algo?"""
+    ratos = [r for ag in agarres for r in [(ag['desde'], ag['arriba'])] + ([(ag['baja'], ag['fin'])] if ag['a'] else [])]
+    return all(bpy.data.objects[n].get('bs_rig_pieza') == arm.name for n in (c['object'], c['into'])) \
+        and all(any(a <= f0 and f1 <= b for a, b in ratos) for f0, f1 in c['frames'])
+
+
+def _juntas(objetos, dg):
+    """(vértices, triángulos) de varias mallas que se ven, en una sola."""
+    vs, ts, n = [], [], 0
+    for o in objetos:
+        if o.type == 'MESH' and not o.hide_render and len(o.data.polygons):
+            v, t = choques._malla(o, dg)
+            vs.append(v)
+            ts.append(t + n)
+            n += len(v)
+    return (E.np.vstack(vs), E.np.vstack(ts)) if vs else (E.np.zeros((0, 3)), E.np.zeros((0, 3), int))
+
+
+def _fin_de_su_animacion(o):
+    bag = ops._fcurve_bag(o)
+    return max([k.co[0] for fc in (bag.fcurves if bag else []) if not fc.data_path.startswith('constraints[')
+                for k in fc.keyframe_points], default=None)
+
+
+def _medir_escena(spec, esq):
+    """(el personaje, lo que lo rodea) para manos.py, con el esqueleto en reposo; None si ninguna toma agarra nada."""
+    toma = M.cosas_de(spec.get('clips'))
+    if not toma:
+        return None
+    s = ops._scene()
+    antes = s.frame_current
+    atadas = [c for o in bpy.data.objects if 'bs_agarra' in o for c in o.constraints if c.name.startswith('bs_lleva_')]
+    mudas = [c.mute for c in atadas]
+    for c in atadas:
+        c.mute = True
+    try:
+        mias = set()
+        for n in spec['parts']:
+            mias |= {n} | {c.name for c in bpy.data.objects[n].children_recursive}
+        cosas = []
+        cuando = {n: _fin_de_su_animacion(bpy.data.objects[n]) for n in toma}
+        # algo que cae antes de que lo tomen se mide donde queda al final
+        for f in sorted({f for f in cuando.values() if f is not None}) + [None]:
+            s.frame_set(antes if f is None else int(E.math.ceil(f)))
+            dg = bpy.context.evaluated_depsgraph_get()
+            for n in [n for n in toma if cuando[n] == f]:
+                o = bpy.data.objects[n]
+                if mias & {n}:
+                    raise ValueError('take «%s»: cuelga de una pieza del personaje, no puede tomarla' % n)
+                v, t = _juntas([o] + list(o.children_recursive), dg)
+                if not len(v):
+                    raise ValueError('take «%s»: no tiene ninguna malla que se vea, así que no hay de dónde agarrarla' % n)
+                m = o.evaluated_get(dg).matrix_world
+                m3 = E.np.array(m.to_3x3())
+                cosas.append(M.Cosa(n, v, t, m.translation, E.np.array(m.to_quaternion().to_matrix()), (m3, E.np.array(m.translation))))
+        dg = bpy.context.evaluated_depsgraph_get()
+        de_ellas = {c.name for n in toma for c in [bpy.data.objects[n]] + list(bpy.data.objects[n].children_recursive)}
+        for o in _visibles():
+            if o.name not in mias | de_ellas and len(o.data.polygons):
+                cosas.append(M.Cosa(o.name, *choques._malla(o, dg)))
+        suelas = _suelas(esq, None, spec['parts'])
+        pecho = [bpy.data.objects[n] for n, b in spec['parts'].items()
+                 if set(b if isinstance(b, list) else [b]) & {'hips', 'spine', 'chest'}]
+        v = _juntas(pecho, dg)[0]
+        frente = float(((v[:, :2] - esq.h['root']['head'][:2]) @ E.ADELANTE[:2]).max()) if len(v) else None
+        cabezas = [_juntas([bpy.data.objects[n]], dg)[0] for n, b in spec['parts'].items() if b in ('head', ['head'])]
+        cabeza = max((c for c in cabezas if len(c)), key=lambda c: float(E.np.ptp(c, axis=0).prod()), default=None)
+        de_la_mano = {l: _juntas([x for n, b in spec['parts'].items() if (b if isinstance(b, list) else [b]) == ['hand.' + l]
+                                  for x in [bpy.data.objects[n]] + list(bpy.data.objects[n].children_recursive)], dg)[0] for l in E.LADOS}
+    finally:
+        for c, x in zip(atadas, mudas):
+            c.mute = x
+        s.frame_set(antes)
+    piso = min((float(p[:, 2].min()) for p in suelas.values()), default=0.0)
+    return M.Cuerpo(esq, de_la_mano, frente, suelas, cabeza), M.Mundo(cosas, piso)
+
+
 # ----------------------------------------------------------------------------------- la operación
 
-def _hacer(spec, avisos):
+def _hacer(spec, avisos, manos):
     lista = E.huesos(spec['joints'], spec.get('extra'))
     esq = E.Esqueleto(lista)
     nombre = spec.get('name', 'Esqueleto')
@@ -459,14 +653,15 @@ def _hacer(spec, avisos):
     with en_reposo():
         arm, nuevo = _armature(nombre, spec.get('collection'))
         arm.data.pose_position = 'REST'
+        _desatar(arm)
         _capas().update()
         for o in bpy.data.objects:                   # antes de mover los huesos: las piezas irían con ellos
             if o.get('bs_rig_pieza') == arm.name:
                 _soltar(o)
-        _poner_huesos(arm, lista)
+        _poner_huesos(arm, lista + (M.huesos(manos[1], M.cosas_de(spec['clips'])) if manos else []))
         _capas().update()
         rigidas, blandas = _unir(arm, esq, spec['parts'], avisos)
-        hechos, activo = _clips(arm, esq, spec, avisos)
+        hechos, activo = _clips(arm, esq, spec, avisos, manos)
     arm.data.pose_position = 'POSE'
     if activo is None:
         s.frame_set(fotograma)
@@ -491,7 +686,13 @@ def op_rig(spec):
         except validar.SpecInvalido as e:
             errores.append('clips «%s» %s' % (c['name'], e))
     validar.exigir(errores)
-    return ops._o_nada('rig', _hacer, spec, avisos)
+    with en_reposo():
+        manos = _medir_escena(spec, esq)
+    if manos:                                        # y uno que no llega a lo que tiene que tomar, también
+        for c in spec['clips']:
+            if M.cosas_de([c]):
+                E.fotogramas(esq, c, spec['clips'], spec.get('poses'), manos[0].suelas, _fps(), M.Manos(*manos, _fps()))
+    return ops._o_nada('rig', _hacer, spec, avisos, manos)
 
 
 def despues_de_build(avisos):
@@ -505,3 +706,23 @@ def despues_de_build(avisos):
                 o.modifiers.get(MODIFICADOR) is None or not any(v.groups for v in o.data.vertices)):
             avisos.append('«%s» es una pieza blanda y su malla se rehízo: repite `rig` para que vuelva a seguir al '
                           'esqueleto' % o.name)
+    _revisar_llevadas(avisos)
+
+
+def _revisar_llevadas(avisos):
+    """Avisa si lo que un personaje toma ya no está ahí en ese momento: se movió, o todavía no termina de caer."""
+    s = ops._scene()
+    antes = s.frame_current
+    for arm in [o for o in bpy.data.objects if _es_rig(o) and 'bs_lleva' in o]:
+        for x in json.loads(arm['bs_lleva']):
+            o = bpy.data.objects.get(x['object'])
+            if o is None:
+                avisos.append('«%s» toma «%s», que ya no existe: repite `rig`' % (arm.name, x['object']))
+                continue
+            s.frame_set(x['frame'] - 1)              # el último fotograma en que va por su cuenta
+            lejos = (o.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.translation - Vector(x['at'])).length
+            if lejos > 0.01 * max(arm.dimensions):
+                avisos.append('«%s» toma «%s» en el fotograma %d, pero ahí está a %.3f m de donde la va a buscar: si se movió de sitio, repite '
+                              '`rig`; si todavía se está moviendo, que termine antes' % (arm.name, o.name, x['frame'], lejos))
+    if s.frame_current != antes:
+        s.frame_set(antes)
