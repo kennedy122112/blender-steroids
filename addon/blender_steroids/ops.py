@@ -140,6 +140,8 @@ def _obj_info(o, detail=False):
         d['light'] = {'type': o.data.type, 'energy': o.data.energy, 'color': hexcolor(o.data.color)}
     elif o.type == 'CAMERA':
         d['camera'] = {'lens': round(o.data.lens, 2), 'type': o.data.type}
+        if o.get('bs_handheld'):
+            d['camera']['handheld'] = json.loads(o['bs_handheld'])
     elif o.type == 'FONT':
         d['text'] = o.data.body
     if o.animation_data and o.animation_data.action:
@@ -1207,6 +1209,12 @@ def _apply_data(o, spec, warnings):
             li.energy = float(spec['energy'])
         if 'color' in spec:
             li.color = color(spec['color'])[:3]
+        if li.type == 'AREA':
+            if 'sizeY' in spec:                      # una tira, como un tubo o una ventana; null la vuelve cuadrada
+                li.shape = 'RECTANGLE' if spec['sizeY'] else 'SQUARE'
+                li.size_y = float(spec['sizeY'] or li.size_y)
+            if 'spread' in spec:
+                li.spread = math.radians(float(spec['spread']))
         if 'size' in spec:
             if li.type == 'AREA':
                 li.size = float(spec['size'])
@@ -1661,7 +1669,7 @@ def _apply_keys(a):
     if path == 'rotation':
         path = 'rotation_euler'
     # rehacer la animación de esa propiedad: se quitan sus claves anteriores
-    bag = _fcurve_bag(o) if target is o else None
+    bag = _fcurve_bag(target)
     if bag is not None:
         for fc in [fc for fc in bag.fcurves if fc.data_path == path]:
             bag.fcurves.remove(fc)
@@ -1676,7 +1684,7 @@ def _apply_keys(a):
         setattr(target, path, v)
         target.keyframe_insert(data_path=path, frame=float(k['frame']))
     interp = a.get('interpolation', '').upper()
-    bag = _fcurve_bag(o) if target is o else None
+    bag = _fcurve_bag(target)
     if interp and bag is not None:
         for fc in bag.fcurves:
             if fc.data_path == path:
@@ -1720,6 +1728,18 @@ def _apply_scene(cfg, warnings, base_dir=None):
         s.view_settings.view_transform = cfg['viewTransform']
     if 'look' in cfg:
         s.view_settings.look = cfg['look']
+    if 'exposure' in cfg:
+        s.view_settings.exposure = float(cfg['exposure'])
+    if 'motionBlur' in cfg:
+        mb = cfg['motionBlur']
+        s.render.use_motion_blur = bool(mb)
+        if mb:                                       # true: el obturador de cine, abierto medio fotograma
+            s.render.motion_blur_shutter = 0.5 if mb is True else float(mb)
+    if 'reflections' in cfg:
+        # solo EEVEE: sin esto cada cosa refleja el mundo, pero no a sus vecinas. Cycles ya lo hace siempre
+        s.eevee.use_raytracing = bool(cfg['reflections'])
+        if cfg['reflections']:
+            s.eevee.ray_tracing_options.resolution_scale = '1'
     if 'unitScale' in cfg:
         s.unit_settings.scale_length = float(cfg['unitScale'])
     w = cfg.get('world')
@@ -1740,11 +1760,52 @@ def _apply_scene(cfg, warnings, base_dir=None):
             bg.inputs['Color'].default_value = color(w['color'])
         if 'strength' in w:
             bg.inputs['Strength'].default_value = float(w['strength'])
-        if w.get('hdri'):
-            env = nt.nodes.get('bs_hdri') or nt.nodes.new('ShaderNodeTexEnvironment')
+        _mundo_hdri(nt, bg, out, w, base_dir)
+
+
+def _mundo_hdri(nt, bg, out, w, base_dir):
+    """La imagen que rodea la escena: la ilumina y es lo que se refleja. `turn` la gira y `background` pone un color liso
+    donde la vería la cámara."""
+    env = nt.nodes.get('bs_hdri')
+    if w.get('hdri'):
+        if env is None:
+            env = nt.nodes.new('ShaderNodeTexEnvironment')
             env.name = 'bs_hdri'
+        if w['hdri'] in validar.HDRI_DE_BLENDER:
+            carpeta = bpy.utils.system_resource('DATAFILES', path='studiolights/world')
+            env.image = bpy.data.images.load(os.path.join(carpeta, w['hdri'] + '.exr'), check_existing=True)
+            if not env.image.packed_file:            # dentro del .blend: en otra PC Blender está en otra carpeta
+                env.image.pack()
+        else:
             env.image = bpy.data.images.load(formato.ruta(w['hdri'], base_dir), check_existing=True)
-            nt.links.new(env.outputs['Color'], bg.inputs['Color'])
+        nt.links.new(env.outputs['Color'], bg.inputs['Color'])
+    elif 'hdri' in w and env is not None:            # null: vuelve al color
+        nt.nodes.remove(env)
+        env = None
+    if 'turn' in w and env is not None:
+        mapa = nt.nodes.get('bs_giro')
+        if mapa is None:
+            mapa = nt.nodes.new('ShaderNodeMapping')
+            mapa.name = 'bs_giro'
+            nt.links.new(nt.nodes.new('ShaderNodeTexCoord').outputs['Generated'], mapa.inputs['Vector'])
+        nt.links.new(mapa.outputs['Vector'], env.inputs['Vector'])
+        mapa.inputs['Rotation'].default_value[2] = math.radians(float(w['turn']))
+    if 'background' in w:
+        mezcla, liso = nt.nodes.get('bs_mezcla'), nt.nodes.get('bs_fondo')
+        if w['background'] is None:
+            if mezcla:
+                nt.nodes.remove(mezcla)
+                nt.nodes.remove(liso)
+                nt.links.new(bg.outputs[0], out.inputs['Surface'])
+            return
+        if mezcla is None:
+            mezcla, liso = nt.nodes.new('ShaderNodeMixShader'), nt.nodes.new('ShaderNodeBackground')
+            mezcla.name, liso.name = 'bs_mezcla', 'bs_fondo'
+            nt.links.new(nt.nodes.new('ShaderNodeLightPath').outputs['Is Camera Ray'], mezcla.inputs[0])
+            nt.links.new(bg.outputs[0], mezcla.inputs[1])
+            nt.links.new(liso.outputs[0], mezcla.inputs[2])
+            nt.links.new(mezcla.outputs[0], out.inputs['Surface'])
+        liso.inputs['Color'].default_value = color(w['background'])
 
 
 DEFAULT_OBJECTS = {'Cube': 'MESH', 'Light': 'LIGHT', 'Camera': 'CAMERA'}
@@ -1891,8 +1952,9 @@ def _relacionar_una(o, os_, warnings):
         o.dimensions = vec3(os_['dimensions'])
     if 'modifiers' in os_:
         _apply_modifiers(o, os_['modifiers'], warnings)
-    for c in [c for c in o.constraints if c.name == 'bs_track']:
-        o.constraints.remove(c)
+    if 'lookAt' in os_ or 'track' in os_:             # si el spec no habla de eso, sigue mirando a quien miraba
+        for c in [c for c in o.constraints if c.name == 'bs_track']:
+            o.constraints.remove(c)
     if os_.get('lookAt') is not None:
         if os_.get('track') and isinstance(os_['lookAt'], str):
             c = o.constraints.new('TRACK_TO')
@@ -2010,12 +2072,15 @@ def _construir(spec, warnings):
 
 
 def _armar(spec, warnings):
-    from . import contours
+    from . import camara, contours
     cambios = {'created': [], 'updated': [], 'removed': [], 'replaced': []}
     base_dir = spec.get('_baseDir')
     armado = _Armado(base_dir)
 
     _limpiar(spec, cambios)
+    # el pulso de las cámaras en mano se quita para armar (movería lo que se mida o se apunte) y vuelve al final, con las
+    # medidas y los fps nuevos
+    en_mano = camara.soltar(_scene())
     _apply_scene(spec.get('scene') or {}, warnings, base_dir)
     mats_new = []
     for ms in spec.get('materials') or []:
@@ -2031,6 +2096,8 @@ def _armar(spec, warnings):
     _relacionar(objs, warnings)
     _colocar(objs, warnings)
     keys = _apply_animation(spec.get('animation') or [], warnings, armado)
+    en_mano.update({o.name: camara.opciones(os_['handheld']) for o, os_ in objs if o.type == 'CAMERA' and 'handheld' in os_})
+    camara.retomar(_scene(), en_mano)
     _deshacer('build')
 
     res = {'created': cambios['created'], 'updated': cambios['updated'], 'materialsCreated': mats_new,
@@ -3058,7 +3125,10 @@ def op_walk(args):
         lado = -1 if vec3(ar['pivot'])[0] < 0 else 1
         brazos.append((b, lado))
     if args.get('follow'):
+        from . import camara
+        en_mano = camara.soltar(s)
         colgar(_obj(args['follow']), raiz)
+        camara.retomar(s, en_mano)
 
     # largo de pierna medido: de la cadera a la suela del pie
     bpy.context.view_layer.update()

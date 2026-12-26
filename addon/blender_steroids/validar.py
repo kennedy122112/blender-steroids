@@ -7,8 +7,9 @@ falta, un ejemplo o el smoke que la use dará un aviso y la prueba lo dirá."""
 import difflib
 
 try:
-    from . import dynamics, formato, superficies
+    from . import camara, dynamics, formato, superficies
 except ImportError:              # fuera del add-on (los tests) se carga suelto
+    import camara
     import dynamics
     import formato
     import superficies
@@ -19,8 +20,11 @@ def _k(s):
 
 
 SPEC = _k('removeDefaults scene materials collections objects animation delete sheet')
-ESCENA = _k('engine resolution percentage fps frames samples transparent viewTransform look unitScale world')
-MUNDO = _k('color strength hdri')
+ESCENA = _k('engine resolution percentage fps frames samples transparent viewTransform look unitScale world '
+            'exposure motionBlur reflections')
+MUNDO = _k('color strength hdri turn background')
+# los que trae Blender (libres, CC0): se piden por su nombre y no hay que descargar nada
+HDRI_DE_BLENDER = ('studio', 'interior', 'courtyard', 'city', 'forest', 'sunrise', 'sunset', 'night')
 MATERIAL = _k('name color metallic roughness ior alpha transmission emission emissionStrength coat sheen '
               'subsurface specular texture maps textureScale pixels surface')
 MAPAS = _k('color roughness metallic ao normal')
@@ -59,8 +63,8 @@ TIPOS = {
                 'pickFront pickSide'),
     'stroke': _k(_IMAGEN + ' image view front side pick near blobs flat segments'),
     'text': _k('text size extrude bevelDepth align alignY'),
-    'light': _k('light energy color size spotSize spotBlend'),
-    'camera': _k('lens ortho orthoScale clipEnd focus fstop active frame view margin'),
+    'light': _k('light energy color size sizeY spread spotSize spotBlend'),
+    'camera': _k('lens ortho orthoScale clipEnd focus fstop active frame view margin handheld'),
     'empty': _k('size'),
 }
 TIPOS.update(grid=TIPOS['plane'], sphere=TIPOS['uv_sphere'], cone=TIPOS['cylinder'])
@@ -142,9 +146,17 @@ class _Revision:
             return
         if cfg.get('fps') is not None:
             self.fps = cfg['fps']
+        mb = cfg.get('motionBlur')
+        if mb is not None and not isinstance(mb, bool) and not (isinstance(mb, (int, float)) and 0 <= mb <= 4):
+            self.error('scene', 'motionBlur es true, false o cuánto del fotograma está abierto el obturador (0.5 es el del '
+                                'cine, 180°), no %r' % (mb,))
         w = cfg.get('world')
-        if w and self.dic(w, 'scene.world', MUNDO) and w.get('hdri'):
-            self.imagen(w['hdri'], 'scene.world')
+        if w and self.dic(w, 'scene.world', MUNDO) and w.get('hdri') and w['hdri'] not in HDRI_DE_BLENDER:
+            if isinstance(w['hdri'], str) and '.' not in w['hdri']:
+                self.error('scene.world', 'no hay un hdri «%s»%s. Vienen con Blender: %s; otro, con la ruta de su archivo'
+                           % (w['hdri'], parecida(w['hdri'], HDRI_DE_BLENDER), ', '.join(HDRI_DE_BLENDER)))
+            else:
+                self.imagen(w['hdri'], 'scene.world')
 
     def material(self, m, i):
         donde = 'material «%s»' % m['name'] if isinstance(m, dict) and m.get('name') else 'materials[%d]' % i
@@ -199,6 +211,14 @@ class _Revision:
                     self.existe(n, donde, 'frame')
             else:
                 self.error(donde, 'frame tiene que ser una lista de objetos o "all"')
+        if o.get('handheld') is not None:
+            try:
+                if camara.opciones(o['handheld']) and isinstance(o['handheld'], dict):
+                    self.dic(o['handheld'], donde + ' handheld', camara.CLAVES)
+            except ValueError as e:
+                self.error(donde, str(e))
+        if o.get('origin') not in (None, 'bottom', 'center'):
+            self.avisos.append('%s: origin «%s» no existe, solo "bottom" (la base) o "center"; se ignora' % (donde, o['origin']))
         for i, m in enumerate(self.lista(o, 'modifiers')):
             # las demás propiedades las conoce Blender: el aviso de una mal escrita lo da al aplicarla
             en = '%s modifiers[%d]' % (donde, i)

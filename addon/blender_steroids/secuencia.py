@@ -185,7 +185,11 @@ def firma(s, fotogramas):
     pon(r.engine, r.resolution_x, r.resolution_y, r.resolution_percentage, r.film_transparent, r.fps, r.fps_base, r.use_motion_blur,
         r.motion_blur_shutter, r.filter_size, r.image_settings.file_format, s.camera.name if s.camera else '')
     pon(*_propiedades(s.view_settings, ('curve_mapping',)))
-    pon(s.cycles.samples if r.engine == 'CYCLES' else s.eevee.taa_render_samples)
+    if r.engine == 'CYCLES':
+        pon(s.cycles.samples)
+    else:
+        pon(*[_valor(getattr(s.eevee, k, None)) for k in ('taa_render_samples', 'use_raytracing', 'motion_blur_steps')])
+        pon(*_propiedades(s.eevee.ray_tracing_options))
     if s.world:
         pon(*_propiedades(s.world, _AJENO))
         if s.world.node_tree:

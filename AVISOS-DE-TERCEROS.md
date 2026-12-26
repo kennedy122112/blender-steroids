@@ -3,7 +3,9 @@
 ## Opus 5.6 Blender Motion Graphics Skill
 `addon/blender_steroids/superficies.py` adapta patrones de materiales de `blender/surfaces.py`, y las caídas y rebotes de
 `addon/blender_steroids/dynamics.py` siguen los de `blender/physics.py`; la forma de encontrar fotogramas defectuosos de
-`addon/blender_steroids/secuencia.py` sigue la de `scripts/render_film.py`. Todo de Seif Hashish:
+`addon/blender_steroids/secuencia.py` sigue la de `scripts/render_film.py`; la cámara en mano de
+`addon/blender_steroids/camara.py` y la guía de luz y cámara siguen `references/realism.md` y `blender/bl_kit.py`. Todo de
+Seif Hashish:
 https://github.com/Hash-7777/Opus-5.6_blender_motion_graphics_skill. Se distribuye con esta licencia:
 
 ```
