@@ -14,7 +14,22 @@ primera vez; repetir `build` no lo corre ni duplica claves). Los otros ejes y an
 | `spring` | Simulado: rebota y se asienta (un golpe, una caída, un *squash*) | `frequency` + `dampingRatio` (0 sin pérdida, 1 crítico), o `mass` + `stiffness` + `damping`; `initial`, `velocity`, `force` |
 | `pendulum` | Simulado: péndulo real, también con ángulos grandes | `length` (m), `initial` (grados), `velocity`, `damping`, `gravity` (9.81) |
 | `follow` | Simulado: movimiento secundario (antenas, orejas, colas, cables) que sigue a otro objeto con retraso y rebote | `leader` (objeto), `leaderAxis` (eje de su aceleración en el mundo), `frequency`, `dampingRatio` (0.3), `gain` (grados o m que se inclina por cada m/s² del guía) |
+| `fall` | Exacto: cae, rebota y queda en su sitio | `height` (m sobre donde queda), `bounce` (0 no rebota; pelota 0.7, madera 0.3, plato 0.2), `delay` (s), `gravity` |
+| `rock` | Exacto: un plato, una moneda o un vaso que se mece sobre su borde hasta quedar plano | `initial` (grados, hasta 35), `radius` (m, del apoyo), `keep` (0.75; más alto, más dura), `delay` |
+| `snap` | Exacto: se cierra acelerando y rebota un poco (tapa, puerta, imán) | `initial` (desde dónde, con signo), `duration` (s, 0.3), `bounce` (0.2), `delay` |
+| `slide` | Exacto: se desliza y la fricción lo frena en su sitio | `velocity` (m/s, con signo), `friction` (0.3; hielo 0.03, madera 0.35), `delay` |
+| `knock` | Exacto: tiembla con cada golpe de otro objeto, más cuanto más fuerte | `leader` (el que golpea), `frequency`, `dampingRatio` (0.15), `gain` (grados o m por cada unidad de velocidad del golpe) |
 
+- **Caídas y golpes** (`examples/caidas.json`): modela cada cosa **donde termina**; el movimiento la lleva desde el principio
+  hasta ahí. Lo que cae no se anima con claves suaves: algo que frena en el aire parece flotar.
+  - La respuesta trae `hits`: fotograma y velocidad de cada golpe. Úsalos para el sonido o para otra animación. Cada golpe
+    tiene su propia clave entre fotogramas, así que la curva toca de verdad el piso.
+  - Un golpe va a algún lado: dale un `knock` pequeño a lo que está cerca (una taza, una lámpara). El que golpea tiene que
+    ir **antes** en `animation`. Con un `snap` en grados la velocidad es de cientos: `gain` va en milésimas.
+  - Un plato que cae inclinado: en `location` z, `[fall con bounce 0, rock]`; en `rotation`, el mismo `rock`. El `delay` de
+    `rock` es el de `fall` más lo que tarda en caer (`√(2·height/9.81)`). En `location`, `rock` da lo que sube el centro.
+  - Una pelota lanzada: `fall` en z y `slide` con `friction` muy baja en x.
+  - Si no le alcanzan los fotogramas para asentarse, avisa. Después, `check -Animation` dice si algo se atraviesa.
 - **Varios movimientos en un canal**: `motion` también acepta una lista y los suma (una llama:
   dos `noise` de frecuencias distintas; un balanceo con temblor: `pendulum` + `noise`).
 - **Pivote**: la rotación es alrededor del origen del objeto. Para un ala, una antena o un péndulo crea
@@ -23,9 +38,10 @@ primera vez; repetir `build` no lo corre ni duplica claves). Los otros ejes y an
 - **Aliasing**: los fps tienen que alcanzar para la frecuencia. Con 2 fotogramas o menos por ciclo,
   build da error (se vería quieto o al revés); con menos de 8, aviso de que se verá entrecortado. Un
   aleteo real de 30 Hz no se puede mostrar a 24 fps: baja la frecuencia o sube `scene.fps`.
-- El resultado de build trae `motions` (canal, `mode` kinematic u ode_simulated, fotogramas, máximo) y
+- El resultado de build trae `motions` (canal, `mode` kinematic, ode_simulated u ode_exact, fotogramas, máximo) y
   cada objeto guarda en `bs_motion` el modelo y sus parámetros. Dile al usuario si es cinemático
-  (una fórmula) o simulado (una ecuación integrada): **no es física de choques ni de aerodinámica**.
+  (una fórmula), simulado (una ecuación integrada) o exacto (la solución de la ecuación): **no detecta choques
+  entre objetos ni calcula aerodinámica**. El piso de `fall` es donde está modelada la pieza.
 - `follow` con `walk`: después de `walk`, crea la bisagra de la antena con `parent: "bs_walk_cabeza"`,
   cuelga la antena de ella y usa `leader: "bs_walk_cabeza"`, `leaderAxis: "z"` (el rebote del paso).
 - Se exporta: el GLB lleva un canal de animación por cada motion (verificado).

@@ -73,6 +73,11 @@ MOVIMIENTOS = {
     'spring': _k(_M + 'frequency dampingRatio mass stiffness damping initial velocity force'),
     'pendulum': _k(_M + 'length initial velocity damping gravity'),
     'follow': _k(_M + 'leader leaderAxis frequency dampingRatio gain'),
+    'fall': _k(_M + 'height bounce gravity delay'),
+    'rock': _k(_M + 'initial radius keep gravity delay'),
+    'snap': _k(_M + 'initial duration bounce delay'),
+    'slide': _k(_M + 'velocity friction gravity delay'),
+    'knock': _k(_M + 'leader frequency dampingRatio gain'),
 }
 # propiedades de un modificador que son el nombre de otro objeto
 _MOD_OBJETOS = ('object', 'mirrorObject', 'target', 'offsetObject')
@@ -91,6 +96,7 @@ class _Revision:
     def __init__(self, objetos, base_dir, fps, fps_base):
         self.objetos, self.base_dir, self.fps, self.fps_base = objetos, base_dir, fps, fps_base
         self.errores, self.avisos = [], []
+        self.nuevos, self.golpean = set(), set()     # objetos que crea el spec, y los que ya dieron un golpe
 
     def error(self, donde, texto):
         self.errores.append('%s: %s' % (donde, texto))
@@ -225,15 +231,22 @@ class _Revision:
                 and str(a.get('axis', 'z')).lower() not in ('x', 'y', 'z'):
             self.error(donde, 'axis debe ser x, y o z')
         for m in ms:
-            self.movimiento(m, donde)
+            self.movimiento(m, donde, a['object'])
 
-    def movimiento(self, m, donde):
+    def movimiento(self, m, donde, objeto):
         kind = m.get('kind') if isinstance(m, dict) else None
         if isinstance(m, dict) and kind not in MOVIMIENTOS:
             self.error(donde, 'motion kind debe ser uno de: %s' % ', '.join(dynamics.KINDS))
             return
         if not self.dic(m, donde + ' motion', MOVIMIENTOS.get(kind, ()), nota=' en %s' % kind):
             return
+        if kind == 'knock':
+            self.existe(m.get('leader'), donde, 'leader')
+            if m.get('leader') in self.nuevos and m['leader'] not in self.golpean:
+                self.error(donde, 'knock: «%s» no golpea nada. Tiene que llevar un motion fall, rock o snap, y ir antes en '
+                                  'animation' % m['leader'])
+        if kind in ('fall', 'rock', 'snap'):
+            self.golpean.add(objeto)
         if kind == 'follow':
             self.existe(m.get('leader'), donde, 'leader')
             if str(m.get('leaderAxis', 'z')).lower() not in ('x', 'y', 'z'):
@@ -266,6 +279,8 @@ def revisar(spec, objetos=(), base_dir=None, fps=24, fps_base=1.0):
             r.error('objects[%d]' % i, 'falta «name»')
         else:
             piezas.append((o, nombre not in r.objetos))
+            if nombre not in r.objetos:
+                r.nuevos.add(nombre)
             r.objetos.add(nombre)
     if spec.get('scene'):
         r.escena(spec['scene'])

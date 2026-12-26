@@ -7,16 +7,24 @@ Movimiento con ecuaciones, sin bpy: devuelve un valor por fotograma que build ho
   pendulum   ODE: θ'' = -(g/L)·sin θ - b·θ'                                (péndulo real, ángulos grandes)
   follow     ODE: x'' + 2ζω·x' + ω²·x = -ω²·gain·a(t), a = aceleración de otro (antenas, orejas, colas);
              gain = cuánto se inclina (grados o m) por cada m/s² sostenido del guía
+  fall       exacto: cae desde `height`, golpea y rebota (bounce) hasta quedar en su reposo
+  rock       exacto: un disco o un plato apoyado en su borde, que se mece cada vez más rápido y queda plano
+  snap       exacto: se cierra acelerando en `duration` y rebota un poco (tapas, imanes, puertas)
+  slide      exacto: se desliza y la fricción lo frena justo en su reposo
+  knock      exacto: tiembla con cada golpe de otro objeto (fall, rock o snap), más cuanto más fuerte
 
 Las ODE se integran con RK4 de paso fijo (subpasos dentro de cada fotograma). Cada resultado dice si
-es 'kinematic' o 'ode_simulated', con métricas y avisos (aliasing cuando los fps no alcanzan para la
+es 'kinematic', 'ode_simulated' u 'ode_exact' (la solución de la ecuación, sin integrar), con métricas y avisos (aliasing cuando los fps no alcanzan para la
 frecuencia). Unidades: s, m, kg; los ángulos en grados, como en el resto del spec.
 """
 import bisect
 import math
 import time
 
-KINDS = ('oscillate', 'noise', 'spring', 'pendulum', 'follow')
+EXACTOS = ('fall', 'rock', 'snap', 'slide', 'knock')
+KINDS = ('oscillate', 'noise', 'spring', 'pendulum', 'follow') + EXACTOS
+G = 9.81
+MAX_GOLPES = 500
 MAX_FRAMES = 20000
 MAX_SUBSTEPS = 2000000          # tope de pasos RK4 por movimiento (unos segundos de cálculo)
 PASOS_POR_CICLO = 40            # el paso se achica solo para dar al menos esto por ciclo natural
@@ -81,8 +89,8 @@ def natural_frequency(m):
         return abs(_num(m, 'frequency', positive=True))
     if kind == 'noise':
         return 2 * _num(m, 'frequency', positive=True)        # su componente más rápida
-    if kind in ('spring', 'follow'):
-        if kind == 'follow':
+    if kind in ('spring', 'follow', 'knock'):
+        if kind != 'spring':
             return _num(m, 'frequency', positive=True)
         masa, k, _ = _spring_params(m)
         return math.sqrt(k / masa) / (2 * math.pi)
@@ -91,9 +99,98 @@ def natural_frequency(m):
     return 0.0
 
 
-def simulate(m, times, leader_accel=None):
+def _rebotes(alto, g, resto, quieto):
+    """[(instante, velocidad de llegada)] de algo que cae `alto` con aceleración g y conserva `resto` de su
+    velocidad en cada golpe, hasta que vuelve a salir a menos de `quieto`."""
+    t, v = math.sqrt(2 * alto / g), math.sqrt(2 * alto * g)
+    out = [(t, v)]
+    while v * resto > quieto and len(out) < MAX_GOLPES:
+        v *= resto
+        t += 2 * v / g
+        out.append((t, v))
+    return out
+
+
+def _en_el_aire(t, alto, g, resto, golpes):
+    """(altura en el instante t, cuántos golpes van)"""
+    if t <= 0:
+        return alto, 0
+    if t < golpes[0][0]:
+        return max(0.0, alto - 0.5 * g * t * t), 0
+    n = bisect.bisect_right([x[0] for x in golpes], t)
+    if n == len(golpes):
+        return 0.0, n
+    s = t - golpes[n - 1][0]
+    return max(0.0, golpes[n - 1][1] * resto * s - 0.5 * g * s * s), n
+
+
+def _resto(m, clave, por_defecto):
+    v = _num(m, clave, por_defecto, nonneg=True)
+    if v >= 1:
+        raise ValueError('%s va de 0 (no rebota) a menos de 1 (no perdería nada)' % clave)
+    return v
+
+
+def _exacto(m, times, lift=False, golpes=()):
+    """(valores, [(instante, velocidad)] de los golpes) de los movimientos con solución exacta. `lift`: para
+    rock, lo que sube el centro en vez de la inclinación."""
+    kind = m['kind']
+    if kind == 'knock':
+        # cada golpe es una patada a un resorte amortiguado: su respuesta exacta, sumada
+        w = 2 * math.pi * _num(m, 'frequency', positive=True)
+        z = _num(m, 'dampingRatio', 0.15, nonneg=True)
+        if z >= 1:
+            raise ValueError('dampingRatio de knock tiene que ser menor que 1: si no, no tiembla')
+        gain, wd = _num(m, 'gain', 1.0), w * math.sqrt(1 - z * z)
+        return [sum(gain * v * math.exp(-z * w * (t - tg)) * math.sin(wd * (t - tg)) for tg, v in golpes if t > tg)
+                for t in times], []
+    espera = _num(m, 'delay', 0.0, nonneg=True)
+    ts = [t - espera for t in times]
+    if kind == 'slide':
+        v0 = _num(m, 'velocity')
+        a = _num(m, 'friction', 0.3, positive=True) * _num(m, 'gravity', G, positive=True)
+        fin = abs(v0) / a
+        return [-math.copysign(0.5 * a * (fin - min(max(t, 0.0), fin)) ** 2, v0) for t in ts], []
+    if kind == 'fall':
+        alto, g, signo = _num(m, 'height', positive=True), _num(m, 'gravity', G, positive=True), 1
+        resto, quieto = _resto(m, 'bounce', 0.3), 0.02
+    elif kind == 'rock':
+        # alrededor del borde que apoya la gravedad lo endereza con 4g/5r; en cada golpe cambia de borde. Vale
+        # para ángulos chicos (el coseno se toma como 1)
+        inicial, r = math.radians(_num(m, 'initial', 8.0)), _num(m, 'radius', positive=True)
+        if not 0 < abs(inicial) <= math.radians(35):
+            raise ValueError('initial de rock va de más de 0 a 35 grados')
+        alto, signo = abs(inicial), math.copysign(1, inicial)
+        g = 4 * _num(m, 'gravity', G, positive=True) / (5 * r)
+        resto, quieto = _resto(m, 'keep', 0.75), 0.02 / r
+    else:
+        inicial, dura = _num(m, 'initial'), _num(m, 'duration', 0.3, positive=True)
+        if not inicial:
+            raise ValueError('snap necesita un initial distinto de 0: desde dónde se cierra')
+        alto, signo = abs(inicial), math.copysign(1, inicial)
+        g, resto = 2 * alto / dura ** 2, _resto(m, 'bounce', 0.2)
+        quieto = 0.02 * math.sqrt(2 * alto * g)
+    lista = _rebotes(alto, g, resto, quieto)
+    vals = []
+    for t in ts:
+        h, n = _en_el_aire(t, alto, g, resto, lista)
+        if kind == 'rock':
+            vals.append(r * math.sin(h) if lift else math.degrees(h) * signo * (-1) ** n)
+        else:
+            vals.append(h * signo)
+    # la velocidad de los golpes, en m/s (la de snap, en unidades del canal por segundo)
+    return vals, [(t + espera, v * r if kind == 'rock' else v) for t, v in lista]
+
+
+def hits(m):
+    """[(segundo, velocidad)] de los golpes de un movimiento; vacío si no golpea."""
+    return _exacto(m, [0.0])[1] if m.get('kind') in ('fall', 'rock', 'snap') else []
+
+
+def simulate(m, times, leader_accel=None, golpes=None, lift=False):
     """Valores del movimiento `m` en cada instante de `times` (s, desde 0). Para follow, leader_accel
-    es la aceleración del objeto guía en esos mismos instantes (m/s²). Devuelve (valores, info)."""
+    es la aceleración del objeto guía en esos mismos instantes (m/s²); para knock, `golpes` son los del objeto que
+    golpea: [(segundo, velocidad)]. Devuelve (valores, info)."""
     inicio = time.perf_counter()
     kind = m.get('kind')
     if kind not in KINDS:
@@ -109,13 +206,16 @@ def simulate(m, times, leader_accel=None):
     # paso de integración: el pedido (o 1/480 s), achicado si el sistema oscila rápido: RK4 se vuelve
     # inestable con paso·ω > 2.8 y pierde precisión mucho antes
     paso = _num(m, 'step', 1 / 480, positive=True)
-    if kind not in ('oscillate', 'noise'):
+    if kind not in ('oscillate', 'noise') + EXACTOS:
         paso = min(paso, 1 / (PASOS_POR_CICLO * natural_frequency(m)))
         subpasos = int(math.ceil((times[-1] - times[0]) / paso))
         if subpasos > MAX_SUBSTEPS:
             raise ValueError('La simulación necesita %d pasos (máximo %d): acorta la duración, sube step o '
                              'baja la frecuencia' % (subpasos, MAX_SUBSTEPS))
-    if kind == 'oscillate':
+    if kind in EXACTOS:
+        vals, dados = _exacto(m, times, lift, golpes or ())
+        modo = 'ode_exact'
+    elif kind == 'oscillate':
         f = _num(m, 'frequency', positive=True)
         A = _num(m, 'amplitude')
         fase = math.radians(_num(m, 'phase', 0.0))
@@ -179,6 +279,9 @@ def simulate(m, times, leader_accel=None):
     if modo == 'ode_simulated':
         info['step'] = paso
         info['substeps'] = int(math.ceil((times[-1] - times[0]) / paso))
+    if kind in EXACTOS and dados and dados[-1][0] > times[-1] + 1e-9:
+        info['warnings'].append('todavía se mueve cuando terminan sus fotogramas: le faltan %.2f s para asentarse'
+                                % (dados[-1][0] - times[-1]))
     if lim is not None and info['maxAbs'] > float(lim):
         raise ValueError('El movimiento llega a %.4g y el límite (maxAbs) es %s' % (info['maxAbs'], lim))
     return vals, info

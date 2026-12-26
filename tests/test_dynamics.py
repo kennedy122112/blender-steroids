@@ -170,5 +170,79 @@ class Robustez(unittest.TestCase):
         self.assertIn('elapsedMs', info)
 
 
+class Golpes(unittest.TestCase):
+    def test_caida_libre(self):
+        # 20 cm tardan un quinto de segundo; el primer golpe llega a raíz de 2gh
+        t, v = D.hits({'kind': 'fall', 'height': 0.2, 'bounce': 0.5})[0]
+        self.assertAlmostEqual(t, math.sqrt(0.4 / 9.81), places=12)
+        self.assertAlmostEqual(v, math.sqrt(2 * 9.81 * 0.2), places=12)
+        vals, info = D.simulate({'kind': 'fall', 'height': 0.2}, [0, 0.1])
+        self.assertAlmostEqual(vals[1], 0.2 - 0.5 * 9.81 * 0.01, places=12)
+        self.assertEqual(info['mode'], 'ode_exact')
+
+    def test_cada_bote_sube_lo_que_deja_el_anterior(self):
+        m = {'kind': 'fall', 'height': 1, 'bounce': 0.7}
+        g = D.hits(m)
+        for n in range(4):
+            medio = (g[n][0] + g[n + 1][0]) / 2
+            self.assertAlmostEqual(D.simulate(m, [0, medio])[0][1], 0.7 ** (2 * (n + 1)), places=9)
+        v, info = D.simulate(m, tiempos(12, 240))
+        self.assertGreaterEqual(min(v), 0)                       # nunca atraviesa el piso
+        self.assertEqual((v[-1], info['warnings']), (0, []))
+        self.assertLess(max(abs(b - a) for a, b in zip(v, v[1:])), 4.5 / 240)     # sin saltos
+
+    def test_sin_rebote_y_con_espera(self):
+        v, _ = D.simulate({'kind': 'fall', 'height': 0.5, 'bounce': 0, 'delay': 1}, tiempos(3))
+        self.assertEqual((v[0], v[24], v[-1]), (0.5, 0.5, 0))
+        self.assertEqual(len(D.hits({'kind': 'fall', 'height': 0.5, 'bounce': 0})), 1)
+
+    def test_avisa_si_no_termina(self):
+        self.assertIn('todavía se mueve', D.simulate({'kind': 'fall', 'height': 2, 'bounce': 0.8}, tiempos(1))[1]['warnings'][0])
+
+    def test_un_plato_se_mece_cada_vez_mas_rapido(self):
+        m = {'kind': 'rock', 'initial': 8, 'radius': 0.1}
+        g = [t for t, _ in D.hits(m)]
+        huecos = [b - a for a, b in zip(g, g[1:])]
+        self.assertTrue(all(b < a for a, b in zip(huecos, huecos[1:])))
+        v, _ = D.simulate(m, [0] + [(a + b) / 2 for a, b in zip(g, g[1:])])
+        self.assertTrue(all(a * b < 0 for a, b in zip(v[:6], v[1:6])))        # de un borde al otro
+        sube, _ = D.simulate(m, [0, 9], lift=True)
+        self.assertAlmostEqual(sube[0], 0.1 * math.sin(math.radians(8)), places=12)
+        self.assertEqual(sube[1], 0)
+
+    def test_una_tapa_se_cierra_a_su_hora(self):
+        for inicial in (-105, 60):
+            m = {'kind': 'snap', 'initial': inicial, 'duration': 0.4, 'bounce': 0.2}
+            self.assertAlmostEqual(D.hits(m)[0][0], 0.4, places=12)
+            v, _ = D.simulate(m, tiempos(2, 100))
+            self.assertAlmostEqual(v[0], inicial)
+            self.assertTrue(all(x * inicial >= 0 for x in v) and v[-1] == 0)
+
+    def test_deslizar_frena_en_su_reposo(self):
+        for v0 in (1.5, -1.5):
+            v, _ = D.simulate({'kind': 'slide', 'velocity': v0, 'friction': 0.4}, tiempos(2, 100))
+            self.assertAlmostEqual(v[0], -math.copysign(1.5 ** 2 / (2 * 0.4 * 9.81), v0), places=9)
+            self.assertAlmostEqual((v[1] - v[0]) * 100, v0, delta=0.05)       # sale a esa velocidad
+            self.assertEqual(v[-1], 0)
+
+    def test_un_golpe_hace_temblar_y_se_apaga(self):
+        m = {'kind': 'knock', 'frequency': 4, 'dampingRatio': 0.1, 'gain': 2}
+        t = tiempos(4, 200)
+        v, _ = D.simulate(m, t, golpes=[(0.5, 1.0)])
+        self.assertTrue(all(x == 0 for x, ti in zip(v, t) if ti <= 0.5))
+        doble, _ = D.simulate(m, t, golpes=[(0.5, 2.0)])
+        self.assertTrue(all(abs(2 * a - b) < 1e-12 for a, b in zip(v, doble)))
+        self.assertGreater(max(map(abs, v)), 1)
+        self.assertLess(abs(v[-1]), 0.01)
+
+    def test_entradas_invalidas(self):
+        for m in ({'kind': 'fall'}, {'kind': 'fall', 'height': -1}, {'kind': 'fall', 'height': 1, 'bounce': 1},
+                  {'kind': 'rock', 'initial': 80, 'radius': 0.1}, {'kind': 'rock', 'initial': 5}, {'kind': 'snap', 'initial': 0},
+                  {'kind': 'slide', 'velocity': 1, 'friction': 0}, {'kind': 'knock', 'frequency': 2, 'dampingRatio': 1},
+                  {'kind': 'fall', 'height': 1, 'delay': -1}):
+            with self.assertRaises(ValueError, msg=m):
+                D.simulate(m, tiempos(1))
+
+
 if __name__ == '__main__':
     unittest.main()

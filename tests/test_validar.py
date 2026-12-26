@@ -142,5 +142,22 @@ class Errores(Base):
         V.exigir([])
 
 
+class Golpes(Base):
+    def spec(self, *anim):
+        return {'objects': [caja(), caja(name='Bola')], 'animation': [
+            {'object': o, 'property': 'location', 'motion': m} for o, m in anim]}
+
+    def test_knock_necesita_un_golpe_antes(self):
+        cae, tiembla = ('Bola', {'kind': 'fall', 'height': 1}), ('Caja', {'kind': 'knock', 'leader': 'Bola', 'frequency': 3})
+        self.assertEqual(self.avisos(self.spec(cae, tiembla)), [])
+        for s in (self.spec(tiembla), self.spec(tiembla, cae)):
+            self.assertIn('no golpea nada', V.revisar(s)[0][0])
+        self.assertEqual(V.revisar({'objects': [caja()], 'animation': self.spec(tiembla)['animation']}, ['Bola'])[0], [])
+
+    def test_los_parametros_se_revisan(self):
+        for m in ({'kind': 'fall'}, {'kind': 'rock', 'initial': 90, 'radius': 1}, {'kind': 'snap', 'initial': 5, 'bounce': 2}):
+            self.assertTrue(V.revisar(self.spec(('Bola', m)))[0], m)
+
+
 if __name__ == '__main__':
     unittest.main()

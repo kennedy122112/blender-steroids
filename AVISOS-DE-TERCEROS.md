@@ -1,7 +1,8 @@
 # Avisos de terceros
 
 ## Opus 5.6 Blender Motion Graphics Skill
-`addon/blender_steroids/superficies.py` adapta patrones de materiales de `blender/surfaces.py`, de Seif Hashish:
+`addon/blender_steroids/superficies.py` adapta patrones de materiales de `blender/surfaces.py`, y las caídas y rebotes de
+`addon/blender_steroids/dynamics.py` siguen los de `blender/physics.py`, de Seif Hashish:
 https://github.com/Hash-7777/Opus-5.6_blender_motion_graphics_skill. Se distribuye con esta licencia:
 
 ```
