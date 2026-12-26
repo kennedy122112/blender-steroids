@@ -58,6 +58,15 @@ def valor(ws, fotograma):
 
 # ----------------------------------------------------------------------------------- en Blender
 
+def del_fotograma(s, f):
+    """Pone la cámara del plano de ese fotograma, si la escena tiene cortes (marcas con cámara), y la devuelve. Al reproducir
+    lo hace Blender; al dibujar un fotograma suelto, no."""
+    marcas = sorted((m for m in s.timeline_markers if m.camera is not None), key=lambda m: m.frame)
+    if marcas:
+        s.camera = next((m for m in reversed(marcas) if m.frame <= f), marcas[0]).camera
+    return s.camera
+
+
 def quitar(cam):
     """Deja la cámara firme. Devuelve lo que tenía, para volver a ponerlo."""
     import bpy

@@ -10,7 +10,7 @@ import shutil
 import struct
 from concurrent.futures import ThreadPoolExecutor
 
-from comun import EJEMPLOS, check, cli, correr, fallas, ruta, script, spec
+from comun import EJEMPLOS, check, cli, correr, fallas, png, ruta, script, spec
 
 FIGURA = os.path.join(EJEMPLOS, 'brizna.json')
 ESQUELETO = os.path.join(EJEMPLOS, 'brizna', 'esqueleto.json')
@@ -590,4 +590,125 @@ def caja_y_farol(base):
     check('manos: si está lejos lo dice y no toca nada', not r['ok'] and r.get('sceneChanged') is False and '"to": "Farol"' in r['error'], r)
 
 
-correr((ejemplo, casos, caras, manos))
+PLANOS = MALLAS + """
+from bpy_extras.object_utils import world_to_camera_view as ve
+marcas = sorted((m for m in s.timeline_markers if m.camera), key=lambda m: m.frame)
+r = {'cortes': [[m.frame, m.camera.name] for m in marcas], 'fuera': [], 'ojo': [], 'alto': [], 'camara': s.camera.name,
+     'n': [len(bpy.data.objects), len(bpy.data.cameras), len(bpy.data.actions), len(marcas)]}
+for f in range(s.frame_start, s.frame_end + 1):
+    s.frame_set(f)
+    cam = [m for m in marcas if m.frame <= f][-1].camera if marcas else s.camera
+    q = [ve(s, cam, Vector(p)) for n in ('Cabeza', 'BotaI', 'BotaD') for p in puntos(n)[::9]]
+    r['fuera'].append(sum(not (0 <= p.x <= 1 and 0 <= p.y <= 1 and p.z > 0) for p in q) / len(q))
+    r['alto'].append(max(p.y for p in q) - min(p.y for p in q))
+    r['ojo'].append(list(cam.matrix_world.translation))
+result = r
+"""
+
+
+def planos():
+    """`shots`: cámaras y cortes medidos con la cámara de Blender, y el MP4 de `render`."""
+    base = ruta('planos0.blend')
+    cli('build', '--file', base, '--spec', FIGURA)
+    cli('build', '--file', base, '--spec', spec('cuarto.json', {'scene': {'fps': 24, 'resolution': [640, 360]}, 'objects': [
+        {'name': 'Fondo', 'type': 'cube', 'size': [8, 0.1, 3], 'location': [0, 1.2, 1.5]},
+        {'name': 'Columna', 'type': 'cylinder', 'radius': 0.25, 'depth': 3, 'location': [-1.1, -1.9, 1.5]},
+        {'name': 'Ojo', 'type': 'camera', 'location': [0.4, -5, 1], 'lookAt': [0.4, 0, 0.6], 'active': True}]}), '--save', base)
+    with open(ESQUELETO, encoding='utf-8') as x:
+        e = json.load(x)
+    e['clips'] = [{'name': 'Caminar', 'walk': {'cycles': 3, 'direction': [1, -0.2]}}]
+    e['active'] = 'Caminar'
+    cli('rig', '--file', base, '--spec', spec('planos_rig.json', e), '--save', base)
+    quien = {'of': 'EsqueletoBrizna'}
+    pide = {'shots': [dict(quien, **{'from': 1, 'size': 'wide'}), dict(quien, **{'from': 25, 'size': 'full', 'move': 'follow'}),
+                      dict(quien, **{'from': 49, 'size': 'full', 'angle': -75, 'move': 'pan', 'push': 0.2})]}
+    f = ruta('planos1.blend')
+    r = cli('shots', '--file', base, '--spec', spec('planos.json', pide), '--save', f, '--sheet', ruta('hoja.png'))
+    hechos = r.get('shots') or []
+    check('planos: pone tres, y lo que se quiere ver se ve entero', r.get('ok') and not r.get('warnings') and len(hechos) == 3
+          and all(x['visible'] > 0.9 and x['inFrame'] == 1 for x in hechos) and hechos[0]['lens'] == 35, r)
+    if len(hechos) != 3:
+        return
+    check('planos: la hoja trae tres momentos de cada uno', png(ruta('hoja.png')) and png(ruta('hoja.png'))[0] > 1100, png(ruta('hoja.png')))
+    otro = shutil.copy(f, ruta('planos2.blend'))
+    with ThreadPoolExecutor(3) as ex:
+        m, dos, _ = [x.result() for x in (ex.submit(leer, f, 'planos.py', PLANOS), ex.submit(planos_otra_vez, otro, base), ex.submit(pelicula, f))]
+    check('planos: los cortes son marcas con cámara, en su fotograma', [c[0] for c in m.get('cortes') or []] == [1, 25, 49], m.get('cortes'))
+    check('planos: en todos los fotogramas está dentro de la imagen', max(m['fuera']) == 0, [i + 1 for i, x in enumerate(m['fuera']) if x])
+    check('planos: el general lo muestra más chico que el entero', max(m['alto'][:24]) < 0.8 * min(m['alto'][24:48]) and min(m['alto'][24:48]) > 0.6,
+          [m['alto'][0], m['alto'][30]])
+    ojo = m['ojo']
+    pasos = [ojo[i + 1][0] - ojo[i][0] for i in range(24, 47)]
+    check('planos: quieto, siguiéndolo y girando en el lugar', ojo[0] == ojo[23] and min(pasos) > 0.01 and max(pasos) - min(pasos) < 0.006
+          and max(abs(a - b) for a, b in zip(ojo[48], ojo[71])) > 0.05, [ojo[0], ojo[23], pasos])
+    check('planos: repetir no duplica nada', dos.get('n') == m['n'] and dos.get('ojo') == ojo, [m['n'], dos.get('n')])
+
+
+def planos_otra_vez(f, base):
+    cli('shots', '--file', f, '--spec', ruta('planos.json'), '--save', f)
+    v = leer(f, 'planos2.py', PLANOS)
+    g = ruta('planos3.blend')
+    r = cli('shots', '--file', f, '--spec', spec('sin.json', {'shots': []}), '--save', g)
+    w = leer(g, 'planos3.py', PLANOS)
+    check('planos: sin planos vuelve la cámara de antes', r.get('ok') and w.get('camara') == 'Ojo' and w['n'][3] == 0 and w['n'][1] == v['n'][1] - 3, [r, w.get('n')])
+    lados = {'shots': [{'from': 1, 'of': 'EsqueletoBrizna', 'angle': 45}, {'from': 25, 'of': 'EsqueletoBrizna', 'angle': -45},
+                       {'from': 49, 'of': 'EsqueletoBrizna', 'angle': -50}]}
+    r = cli('shots', '--file', base, '--spec', spec('lados.json', lados))
+    avisos = ' '.join(r.get('warnings') or [])
+    check('planos: avisa si se cruza la línea y si el corte es un salto', 'del plano 1 al 2: cruza la línea' in avisos
+          and 'del plano 2 al 3: casi el mismo encuadre' in avisos, r)
+    # desde el ángulo exacto que se pide, la columna queda en medio; si no se pide, busca otro
+    detras = {'shots': [{'from': 1, 'of': 'EsqueletoBrizna', 'angle': -109, 'size': 'full', 'lens': 85}]}
+    r = cli('shots', '--file', base, '--spec', spec('detras.json', detras))
+    check('planos: si algo lo tapa lo dice', any('«Columna» tapa' in a for a in r.get('warnings') or []), r)
+    r = cli('shots', '--file', base, '--spec', spec('mal_plano.json', {'shots': [{'from': 1, 'of': 'EsqueletoBrisna', 'size': 'hug'}]}))
+    check('planos: un spec malo lo dice y no toca nada', not r['ok'] and r.get('sceneChanged') is False and '¿EsqueletoBrizna?' in r['error']
+          and 'size es' in r['error'], r)
+    return v
+
+
+def pelicula(f):
+    """El MP4: los fotogramas con el corte en su sitio, el sonido, y retomar."""
+    v, suena = ruta('peli.mp4'), spec('peli_suena.json', {'tracks': [{'object': 'EsqueletoBrizna', 'sound': 'step'}]})
+    orden = ('render', '--file', f, '--path', v, '--frames', '19-30', '--engine', 'workbench', '--percentage', '50')
+    r = cli(*orden, '--sound', suena)
+    x = r.get('video') or {}
+    check('película: sale el MP4 entero y con su sonido', r.get('ok') and x.get('frames') == 12 and x['size'] == [320, 180] and x['sound']
+          and x['seconds'] == 0.5 and len(r['soundEvents']) >= 1 and os.path.getsize(v) > 5000, r)
+    t = leer(f, 'peli.py', """
+import numpy as np
+def foto(im):
+    px = np.empty(len(im.pixels), np.float32)
+    im.pixels.foreach_get(px)
+    return px.reshape(180, 320, -1)[..., :3]
+pngs = [foto(bpy.data.images.load(%r %% i)) for i in range(19, 31)]
+c = bpy.data.images.load(%r)
+sc = bpy.context.scene
+sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 320, 180, 100
+sc.render.image_settings.file_format = 'PNG'
+sc.view_settings.view_transform = 'Standard'
+sc.timeline_markers.clear()
+se = sc.sequence_editor_create()
+m = (se.strips if hasattr(se, 'strips') else se.sequences).new_movie('m', %r, 1, 1)
+dif = []
+for i in (1, 6, 7, 12):
+    sc.frame_set(i)
+    sc.render.filepath = %r
+    bpy.ops.render.render(write_still=True)
+    im = bpy.data.images.load(%r, check_existing=False)
+    dif.append(float(abs(foto(im) - pngs[i - 1]).mean()))
+result = {'dif': dif, 'corte': [float(abs(a - b).mean()) for a, b in zip(pngs, pngs[1:])], 'dura': m.frame_final_duration}
+""" % (os.path.join(ruta('peli_fotogramas'), 'f_%04d.png'), v, v, ruta('peli_x.png'), ruta('peli_x.png')))
+    d = t.get('corte') or [0] * 11
+    check('película: corta en el fotograma 25, y el video se ve igual que los fotogramas', d.index(max(d)) == 5 and max(d) > 3 * sorted(d)[-2]
+          and max(t.get('dif') or [9]) < 0.02 and t.get('dura') == 12, t)
+    r = cli(*orden, '--resume')
+    check('película: retomar rehace el video sin volver a dibujar', r.get('ok') and r['rendered'] == 0 and r['kept'] == 12 and r['video']['sound'] is False, r)
+    r = cli('render', '--file', f, '--path', ruta('impar.mp4'), '--resolution', '321x181', '--engine', 'workbench')
+    check('película: un tamaño impar se dice antes de dibujar', not r['ok'] and 'pares' in r['error'], r)
+    r = cli('render', '--file', f, '--path', ruta('una.png'), '--frame', '40', '--preview', '--percentage', '20')
+    q = cli('render', '--file', f, '--path', ruta('ojo.png'), '--frame', '40', '--preview', '--percentage', '20', '--camera', 'Ojo')
+    check('planos: un fotograma suelto usa la cámara de su plano, y -Camera manda', r.get('camera') == 'Plano 2' and q.get('camera') == 'Ojo', [r, q])
+
+
+correr((ejemplo, casos, caras, manos, planos))

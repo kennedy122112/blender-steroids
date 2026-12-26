@@ -239,6 +239,28 @@ result['rig'] = [len(bpy.data.armatures), len(bpy.data.actions), sorted(o.name f
           and 'demasiado largo' in r.get('error', '') and ex(contar) == antes, r)
 
 
+def pelicula():
+    """`shots` en el Blender abierto: la hoja se dibuja en una copia, y se deshace de una vez."""
+    contar = ESTADO + """
+s = bpy.context.scene
+result['planos'] = [len(bpy.data.cameras), [[m.frame, m.camera.name] for m in s.timeline_markers], s.camera and s.camera.name, s.frame_current]
+"""
+    ex("s = bpy.context.scene\ns.frame_start, s.frame_end = 1, 60\nbpy.data.objects.new('Vacio', None)\n"
+       "s.collection.objects.link(bpy.data.objects['Vacio'])\nbpy.ops.ed.undo_push(message='listo')")
+    antes = ex(contar)
+    pide = {'shots': [{'from': 1, 'of': 'Cabeza', 'size': 'wide'}, {'from': 31, 'of': 'Cabeza', 'size': 'detail', 'push': 0.2}]}
+    r = cli('shots', '--spec', spec('vivo_planos.json', pide), '--sheet', ruta('vivo_hoja.png'))
+    hecho = ex(contar)
+    check('vivo: shots pone los planos y la hoja sale de una copia', r.get('ok') and png(ruta('vivo_hoja.png')) and hecho['planos'][1]
+          == [[1, 'Plano 1'], [31, 'Plano 2']] and hecho['planos'][3] == antes['planos'][3], [r, hecho.get('planos')])
+    ex(VENTANA + 'op(bpy.ops.ed.undo)')
+    check('vivo: un Ctrl+Z deshace los planos', ex(contar) == antes, [ex(contar).get('planos'), antes.get('planos')])
+    pide['shots'][1]['of'] = 'Vacio'
+    r = cli('shots', '--spec', spec('vivo_planos_mal.json', pide))
+    check('vivo: si un plano falla a la mitad, no queda ninguno', not r['ok'] and r.get('sceneChanged') is False and ex(contar) == antes,
+          [r, ex(contar).get('planos')])
+
+
 def sin_deshacer():
     # pedirle a Blender que deshaga con el deshacer global apagado lo cerraba
     ex('bpy.context.preferences.edit.use_global_undo = False')
@@ -262,7 +284,7 @@ with open(ruta('vivo_consola.txt'), 'wb') as consola:
                     break
             except OSError:
                 time.sleep(0.5)
-        for grupo in (conexion, seguridad, vuelta_atras, archivos, esqueleto, sin_deshacer):
+        for grupo in (conexion, seguridad, vuelta_atras, archivos, esqueleto, pelicula, sin_deshacer):
             try:
                 sigue_abierto()
                 grupo()

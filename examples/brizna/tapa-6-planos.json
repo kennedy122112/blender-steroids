@@ -1,0 +1,14 @@
+{
+  "handheld": {
+    "amount": 0.6,
+    "seed": 3
+  },
+  "shots": [
+    { "from": 1, "of": ["EsqueletoBrizna", "Tapa", "Balde"], "size": "wide" },
+    { "from": 44, "of": "EsqueletoBrizna", "size": "close", "move": "follow" },
+    { "from": 66, "of": ["ManoD", "Tapa"], "size": "detail", "move": "follow", "height": "high" },
+    { "from": 96, "of": "EsqueletoBrizna", "size": "medium", "move": "follow" },
+    { "from": 180, "of": ["Tapa", "Balde"], "size": "detail" },
+    { "from": 214, "of": "EsqueletoBrizna", "size": "full", "angle": "front", "push": 0.15 }
+  ]
+}

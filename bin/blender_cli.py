@@ -317,7 +317,7 @@ def run(cmd, args, a, live_only=False):
     if resp is None:
         not_connected()
     resp['mode'] = 'live'
-    if resp.get('ok') and getattr(a, 'save', None) and cmd in ('build', 'exec', 'fit', 'import', 'walk', 'rig', 'face'):
+    if resp.get('ok') and getattr(a, 'save', None) and cmd in ('build', 'exec', 'fit', 'import', 'walk', 'rig', 'face', 'shots'):
         sv = live('save', {'path': a.save})
         resp['saved'] = sv.get('saved') if sv and sv.get('ok') else sv
     return resp
@@ -484,6 +484,12 @@ def cmd_render(a):
         args['transparent'] = True
     if a.shadowpool:
         args['shadowPool'] = a.shadowpool
+    if a.path.lower().endswith('.mp4'):
+        args['animation'] = a.animation = True
+        if a.sound:
+            args['sound'] = leer_json(a.sound) if a.sound.lower().endswith('.json') else os.path.abspath(a.sound)
+    elif a.sound:
+        fail('-Sound es para un .mp4: -Path toma.mp4')
     seguir = {'resume': a.resume, 'estimate': a.estimate, 'maxMinutes': a.maxminutes,
               'redraw': [int(x) for x in a.redraw.split(',')] if a.redraw else None}
     args.update({k: v for k, v in seguir.items() if v})
@@ -689,19 +695,34 @@ def cmd_asset(a):
     return out
 
 
-def leer_spec(a):
+def leer_json(path):
     try:
-        with open(a.spec, encoding='utf-8-sig') as f:
-            spec = json.load(f)
+        with open(path, encoding='utf-8-sig') as f:
+            return json.load(f)
     except FileNotFoundError:
-        fail('No existe el spec %s' % os.path.abspath(a.spec))
+        fail('No existe el spec %s' % os.path.abspath(path))
     except ValueError as e:
-        fail('El spec %s no es JSON válido: %s' % (a.spec, e))
-    return spec
+        fail('El spec %s no es JSON válido: %s' % (path, e))
+
+
+def leer_spec(a):
+    return leer_json(a.spec)
 
 
 def cmd_con_spec(a):
     return run(a.cmd, leer_spec(a), a)
+
+
+def cmd_shots(a):
+    spec = leer_spec(a)
+    hoja = os.path.abspath(a.sheet) if a.sheet else None
+    if hoja and a.file and isinstance(spec, dict):
+        spec['_sheet'] = hoja
+    res = run('shots', spec, a)
+    if hoja and not a.file and res.get('ok') and res.get('shots'):
+        h = on_copy('sheet', {'path': hoja}, a)      # en vivo se dibuja sobre una copia: no congela la ventana
+        res['sheet'] = h.get('sheet') or h
+    return res
 
 
 def cmd_sound(a):
@@ -926,6 +947,7 @@ def main(argv):
     sp.add_argument('--estimate', action='store_true', help='con --animation: dibujar tres fotogramas y decir cuánto falta')
     sp.add_argument('--maxminutes', '--max-minutes', dest='maxminutes', type=float, help='con --animation: parar solo a los N minutos')
     sp.add_argument('--redraw', help='con --animation: rehacer solo estos fotogramas (12,40)')
+    sp.add_argument('--sound', help='con --path toma.mp4: el spec de `sound` (.json) o un audio ya hecho')
     sp.add_argument('--shadowpool', '--shadow-pool', dest='shadowpool', choices=['512', '1024', '1536', '2048'],
                     help='EEVEE: memoria para sombras, en MB')
     sp.add_argument('--objects')
@@ -983,6 +1005,10 @@ def main(argv):
         sp = p(n)
         sp.add_argument('--spec', required=True)
         sp.add_argument('--save')
+    sp = p('shots')
+    sp.add_argument('--spec', required=True)
+    sp.add_argument('--save')
+    sp.add_argument('--sheet', help='una imagen con el principio, el medio y el final de cada plano')
     sp = p('sound')
     sp.add_argument('--spec', required=True)
     sp.add_argument('--path', required=True)
@@ -1050,6 +1076,8 @@ def main(argv):
         res = cmd_import(a)
     elif a.cmd in ('walk', 'rig', 'face'):
         res = cmd_con_spec(a)
+    elif a.cmd == 'shots':
+        res = cmd_shots(a)
     elif a.cmd == 'sound':
         res = cmd_sound(a)
     elif a.cmd == 'asset':

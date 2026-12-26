@@ -30,7 +30,7 @@ distancia a los que lo ve la cámara. Los sonidos se fabrican (no son grabacione
 - Una pieza **blanda** (la manga, la túnica) no cambia de sitio para Blender: para el roce usa la mano.
 - `rig` anota las pisadas en `footsteps` de cada clip (`[fotograma, lado, velocidad]`) y `sound` usa las del clip activo. Si
   cambias los clips o los golpes, repite `sound`; un personaje hecho antes de la versión 1.33 necesita repetir `rig`.
-- **Con el video**, si hay ffmpeg: `ffmpeg -framerate 24 -i toma_%04d.png -i toma.wav -pix_fmt yuv420p -c:a aac -b:a 192k toma.mp4`.
-  Los fps tienen que ser los de la escena y los fotogramas, los mismos que los del sonido.
+- **Con el video**: `blender-cli render -Path toma.mp4 -Sound sonido.json` dibuja la animación, hace el sonido y entrega los dos juntos
+  (skill `blender-render`). `-Sound` también acepta un audio ya hecho.
 - No hace música ni voces.
 - **Ejemplo**: `examples/brizna/corto-5-sonido.json`, después de los otros cuatro pasos del corto.

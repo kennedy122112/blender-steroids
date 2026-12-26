@@ -6,7 +6,7 @@ import os
 
 import bpy
 
-from . import ops, sonido as S, validar
+from . import camara, ops, sonido as S, validar
 
 
 def _golpes(o):
@@ -42,10 +42,12 @@ class _Oido:
     """Dónde está cada cosa para la cámara, fotograma a fotograma."""
 
     def __init__(self, s):
-        self.s, self.antes = s, (s.frame_current, s.frame_subframe)
+        self.s, self.antes, self.camara = s, (s.frame_current, s.frame_subframe), s.camera
+        self.planos = {p['camera']: p.get('distance') for p in json.loads(s.get('bs_planos', '[]'))}
 
     def ir(self, f):
         self.s.frame_set(int(math.floor(f)), subframe=f % 1)
+        camara.del_fotograma(self.s, int(math.floor(f)))
 
     def lugar(self, p):
         """(pan de -1 a 1, distancia) de un punto del mundo."""
@@ -55,9 +57,13 @@ class _Oido:
         v = cam.matrix_world.normalized().inverted() @ p
         # en el borde del cuadro suena casi a un lado; nunca del todo, que con audífonos molesta
         ancho = math.tan(cam.data.angle_x / 2) if cam.data.type == 'PERSP' else 0.5
-        return max(-1.0, min(1.0, 0.6 * v.x / (max(abs(v.z), 0.1) * ancho))), max(v.length, 0.1)
+        lejos = max(v.length, 0.1)
+        if self.planos.get(cam.name):                # entre un plano general y uno de cerca el volumen no pega un salto: cambia un poco
+            lejos = 3.0 * (lejos / self.planos[cam.name]) * self.planos[cam.name] ** 0.25
+        return max(-1.0, min(1.0, 0.6 * v.x / (max(abs(v.z), 0.1) * ancho))), lejos
 
     def volver(self):
+        self.s.camera = self.camara
         self.s.frame_set(self.antes[0], subframe=self.antes[1])
 
 
