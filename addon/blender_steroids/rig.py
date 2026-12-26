@@ -342,7 +342,7 @@ def _medir(arm, esq, fotos, info, suelas):
     """Con el esqueleto ya en Blender: lo más bajo de las suelas y cuánto patina el pie de apoyo."""
     s = ops._scene()
     piso = min((float(p[:, 2].min()) for p in suelas.values()), default=0.0)
-    bajo, patina, antes = [], 0.0, {}
+    bajo, apoyado, patina, antes = [], [], 0.0, {}
     for (f, _, _), apoyo in zip(fotos, info['_apoyo']):
         s.frame_set(f)
         zs = []
@@ -361,8 +361,12 @@ def _medir(arm, esq, fotos, info, suelas):
                 zs.append(float((suelas[l] @ m3.T + t)[:, 2].min()))
         if zs:
             bajo.append(min(zs) - piso)
-    return {'footMinZ': round(min(bajo), 4), 'footMaxGap': round(max(bajo), 4), 'footSlide': round(patina, 4)} if bajo else \
-        {'footSlide': round(patina, 4)}
+            if apoyo:                                # al correr o saltar, en el aire no hay ninguno en el piso
+                apoyado.append(min(zs) - piso)
+    res = {'footMinZ': round(min(bajo), 4), 'footMaxGap': round(max(apoyado), 4)} if apoyado else {}
+    if info['_fijo']:                                # en el lugar, el pie de apoyo se desliza a propósito
+        res['footSlide'] = round(patina, 4)
+    return res
 
 
 def _visibles():
@@ -370,18 +374,22 @@ def _visibles():
             and o.display_type not in ('WIRE', 'BOUNDS')]
 
 
+def _fps():
+    r = ops._scene().render
+    return r.fps / r.fps_base
+
+
 def _clips(arm, esq, spec, avisos):
     s, hechos, acciones, rangos = ops._scene(), [], {}, {}
     suelas = _suelas(esq, arm, spec['parts'])
     listos = []
     for c in spec.get('clips') or []:
-        if 'walk' in c:
-            try:
-                fotos, info = E.caminata(esq, c['walk'], suelas)
-            except validar.SpecInvalido as e:        # a esta altura la escena ya cambió: no es un error de revisión
-                raise ValueError(str(e))
-            if not c['walk'].get('travel', True):
-                info['_apoyo'] = [[] for _ in fotos]     # en el lugar, el pie de apoyo se desliza a propósito
+        try:
+            anda = E.marcha(esq, c, suelas, _fps())
+        except validar.SpecInvalido as e:            # a esta altura la escena ya cambió: no es un error de revisión
+            raise ValueError(str(e))
+        if anda:
+            fotos, info = anda
         else:
             fotos, av = E.clip_de_poses(esq, c, spec.get('poses') or {})
             avisos += ['clip «%s»: %s' % (c['name'], a) for a in av]
@@ -398,10 +406,8 @@ def _clips(arm, esq, spec, avisos):
         if info:
             r.update({k: v for k, v in info.items() if not k.startswith('_')})
             r.update(_medir(arm, esq, fotos, info, suelas))
-            if not any(info['_apoyo']):
-                del r['footSlide']
-        # de una caminata basta un ciclo; lo demás se mira entero, con el último fotograma incluido
-        fin = fotos[0][0] + info['_ciclo'] if info else fotos[-1][0]
+        # de lo que se repite basta un ciclo; lo demás se mira entero, con el último fotograma incluido
+        fin = fotos[0][0] + info['_cicla'] if info and info['_cicla'] else fotos[-1][0]
         r['collisions'] = revision.medir(range(fotos[0][0], fin + 1))
         avisos += ['clip «%s»: %s' % (nombre, choques.texto(c)) for c in r['collisions'] if not c['joined']]
         hechos.append(r)
@@ -412,7 +418,7 @@ def _clips(arm, esq, spec, avisos):
         activo = spec.get('active') or listos[0][0]
         _usar(arm.animation_data, acciones[activo])
         s.frame_start, s.frame_end = rangos[activo]
-        if next(i for n, _, i in listos if n == activo):
+        if (next(i for n, _, i in listos if n == activo) or {}).get('_cicla'):
             s.frame_end -= 1                         # la última clave repite la primera: al reproducir en bucle no se ve doble
         s.frame_set(s.frame_start)
         return hechos, activo
@@ -459,11 +465,10 @@ def op_rig(spec):
     validar.exigir(errores)
     esq = E.Esqueleto(E.huesos(spec['joints'], spec.get('extra')))
     for c in spec.get('clips') or []:
-        if 'walk' in c:
-            try:
-                E.caminata(esq, c['walk'])           # un paso imposible se dice antes de tocar nada
-            except validar.SpecInvalido as e:
-                errores.append('clips «%s» %s' % (c['name'], e))
+        try:
+            E.marcha(esq, c, None, _fps())           # un paso o un salto imposible se dice antes de tocar nada
+        except validar.SpecInvalido as e:
+            errores.append('clips «%s» %s' % (c['name'], e))
     validar.exigir(errores)
     return ops._o_nada('rig', _hacer, spec, avisos)
 

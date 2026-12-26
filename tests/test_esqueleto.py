@@ -210,6 +210,88 @@ class Caminata(unittest.TestCase):
             self.medir(step=0.9)
 
 
+class CorrerYSaltar(unittest.TestCase):
+    SUELAS = ([0, 0.05, -0.08], [0, -0.16, -0.08], [0, -0.16, 0])
+
+    def hacer(self, que, w, fps=240, j=COLGANDO):
+        e = esq(j)
+        suelas = {l: np.array([e.h['foot.' + l]['head'] + d for d in self.SUELAS]) for l in E.LADOS}
+        fotos, info = E.marcha(e, {que: w}, suelas, fps)
+        fks = [e.fk(g, m) for _, g, m in fotos]
+        pies = {l: [(suelas[l] - e.h['foot.' + l]['head']) @ fk['foot.' + l][0].T + fk['foot.' + l][1] for fk in fks] for l in E.LADOS}
+        return e, info, fks, pies
+
+    def en_el_piso(self, e, info, pies):
+        """Nada atraviesa el piso; el que apoya lo toca y no patina; en el aire no lo toca ninguno."""
+        for i, apoya in enumerate(info['_apoyo']):
+            for l in E.LADOS:
+                bajo = pies[l][i][:, 2].min()
+                self.assertGreater(bajo, -1e-9)
+                if l in apoya:
+                    self.assertLess(bajo, 1e-9)
+                if i and l in apoya and l in info['_apoyo'][i - 1]:
+                    np.testing.assert_allclose(pies[l][i][1, :2], pies[l][i - 1][1, :2], atol=1e-9)
+
+    def test_correr_tiene_vuelo_y_en_el_manda_la_gravedad(self):
+        for w in ({}, {'direction': [1, 1], 'flight': 0.45, 'cycle': 130}):
+            e, info, fks, pies = self.hacer('run', w)
+            self.en_el_piso(e, info, pies)
+            z = np.array([fk['hips'][1][2] for fk in fks])
+            acel = np.diff(z, 2) * 240 ** 2
+            aire = [not (info['_apoyo'][i] or info['_apoyo'][i + 1] or info['_apoyo'][i + 2]) for i in range(len(acel))]
+            self.assertGreater(sum(aire), 20)
+            np.testing.assert_allclose(acel[aire], -9.81, atol=1e-6)
+            self.assertLess(np.abs(np.diff(z)).max() * 240, 9.81 * info['airSeconds'] / 2 + 0.01)     # y sin tirones entre medio
+            self.assertLess(info['kneeMax'], 130)
+            np.testing.assert_allclose(fks[-1]['hips'][1][2], fks[0]['hips'][1][2], atol=1e-9)
+            self.assertAlmostEqual(np.linalg.norm((fks[-1]['hips'][1] - fks[0]['hips'][1])[:2]), info['distance'], places=3)
+
+    def test_correr_es_mas_rapido_que_caminar(self):
+        e = esq()
+        self.assertGreater(E.carrera(e, {})[1]['speed'], 1.8 * E.caminata(e, {})[1]['speed'])
+
+    def test_un_salto_sube_lo_pedido_y_dura_lo_que_debe(self):
+        for w in ({'height': 0.3}, {'height': 0.25, 'distance': 0.5, 'direction': [1, 0]}, {'height': 0.3, 'gravity': 3, 'tuck': 0}):
+            e, info, fks, pies = self.hacer('jump', w)
+            self.en_el_piso(e, info, pies)
+            g, z = w.get('gravity', 9.81), np.array([fk['hips'][1][2] for fk in fks])
+            sale = int(np.ceil(info['takeoffFrame'] - 1))
+            t = (info['takeoffFrame'] - 1) - sale + 1                     # el despegue cae entre dos fotogramas
+            self.assertAlmostEqual(z.max() - (z[sale - 1] + (z[sale] - z[sale - 1]) * t), w['height'], delta=0.001)
+            self.assertAlmostEqual(info['airSeconds'], 2 * (2 * w['height'] / g) ** 0.5, delta=0.02)
+            aire = [i for i in range(len(z) - 2) if not (info['_apoyo'][i] or info['_apoyo'][i + 2])]
+            np.testing.assert_allclose(np.diff(z, 2)[aire] * 240 ** 2, -g, atol=1e-6)
+            fin = E._rumbo(w) @ E.ADELANTE * w.get('distance', 0)
+            for l in E.LADOS:                                # termina de pie, como empezó, donde se pidió
+                np.testing.assert_allclose(pies[l][-1] - pies[l][0], np.tile(fin, (3, 1)), atol=1e-9)
+            np.testing.assert_allclose(fks[-1]['hips'][1] - fks[0]['hips'][1], fin, atol=1e-9)
+            self.assertLess(np.abs(np.diff(z)).max() * 240, info['landingSpeed'] + 0.05)              # sin saltos en la curva
+
+    def test_los_brazos_suben_abiertos(self):
+        for j in (COLGANDO, EN_T):
+            e, info, fks, _ = self.hacer('jump', {'height': 0.3}, j=j)
+            alto = max(fks, key=lambda fk: fk['hand.L'][1][2])
+            self.assertGreater(alto['hand.L'][1][2], alto['upper_arm.L'][1][2] + 0.1)
+            self.assertGreater(min(fk['hand.L'][1][0] for fk in fks), 0.15)
+            self.assertLess(max(fk['hand.R'][1][0] for fk in fks), -0.15)
+
+    def test_en_el_lugar(self):
+        for que, w in (('run', {'travel': False}), ('jump', {'height': 0.3, 'distance': 0.4, 'travel': False})):
+            e, info, fks, _ = self.hacer(que, w, 24)
+            self.assertEqual((info['distance'], info['_fijo']), (0, False))
+            np.testing.assert_allclose([fk['root'][1] for fk in fks], [fks[0]['root'][1]] * len(fks), atol=1e-12)
+
+    def test_lo_imposible_se_dice(self):
+        for que, w, texto in (('run', {'step': 1.5}, 'run: un paso'), ('jump', {'height': 0.05, 'distance': 3}, 'baja distance')):
+            with self.assertRaisesRegex(SpecInvalido, texto):
+                self.hacer(que, w)
+
+    def test_sin_brazos(self):
+        j = {k: v for k, v in COLGANDO.items() if k.split('.')[0] not in E.BRAZO}
+        for que, w in (('walk', {}), ('run', {}), ('jump', {'height': 0.2})):
+            self.assertFalse([n for n in E.marcha(esq(j), {que: w})[0][3][1] if 'arm' in n])
+
+
 class Revisar(unittest.TestCase):
     SPEC = {'joints': COLGANDO, 'parts': {'Cabeza': 'head', 'Brazo': ['upper_arm.L', 'forearm.L']},
             'poses': {'hola': {'upper_arm.R': {'side': 120}, 'forearm': {'bend': 20}}},
@@ -240,13 +322,16 @@ class Revisar(unittest.TestCase):
         self.error('mide cero', lambda s: s['joints'].update({'knee.L': s['joints']['hip.L']}))
         self.error('va del lado +X', lambda s: [s['joints'].update({k: [-v[0], v[1], v[2]]})
                                                for k, v in list(s['joints'].items()) if k.endswith('.L')])
-        self.error('uno de los dos', lambda s: s['clips'][1].update(keys=[]))
+        self.error('uno solo', lambda s: s['clips'][1].update(keys=[]))
         self.error('al menos dos keys', lambda s: s['clips'][0]['keys'].pop())
         self.error('mismo fotograma', lambda s: s['clips'][0]['keys'][1].update(frame=1))
         self.error('no hay un clip «Correr»', lambda s: s.update(active='Correr'))
         self.error('move es solo para', lambda s: s['poses']['hola'].update(head={'move': [0, 0, 1]}))
         self.error('tiene que ser un punto', lambda s: s['joints'].update(neck=[0, 0]))
         self.error('tiene que ser 4 o más', lambda s: s['clips'][1]['walk'].update(cycle=2))
+        self.error('falta «height»', lambda s: s['clips'].append({'name': 'S', 'jump': {}}))
+        self.error('0.7 como mucho', lambda s: s['clips'].append({'name': 'S', 'run': {'flight': 0.9}}))
+        self.error('uno solo', lambda s: s['clips'][1].update(run={}))
         self.error('ya hay un hueso', lambda s: s.update(extra=[
             {'name': 'head', 'parent': 'hips', 'head': [0, 0, 0], 'tail': [0, 0, 1]}]))
         self.error('objeto { … }', lambda s: s.update(joints=[]))

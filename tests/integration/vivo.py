@@ -222,7 +222,7 @@ result['rig'] = [len(bpy.data.armatures), len(bpy.data.actions), sorted(o.name f
     ex(VENTANA + "modo('EDIT')")
     r = cli('rig', '--spec', spec('vivo_rig.json', datos))
     hecho = ex(contar)
-    check('vivo: rig desde el modo de edición', r.get('ok') and len(r['clips']) == 3 and hecho['rig'][:2] == [1, 3]
+    check('vivo: rig desde el modo de edición', r.get('ok') and len(r['clips']) == 5 and hecho['rig'][:2] == [1, 5]
           and hecho['rig'][3:] == ['A', 'OBJECT'], [r.get('error'), hecho.get('rig')])
     ex(VENTANA + 'op(bpy.ops.ed.undo)')
     check('vivo: un Ctrl+Z deshace el esqueleto entero', ex(contar)['rig'][:3] == antes['rig'][:3], [ex(contar)['rig'], antes['rig']])

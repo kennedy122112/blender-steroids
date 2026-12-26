@@ -27,16 +27,22 @@ HUESOS_BRAZO = ('upper_arm', 'forearm', 'hand')
 
 RIG = frozenset('name joints extra parts poses clips active collection'.split())
 EXTRA = frozenset('name parent head tail'.split())
-CLIP = frozenset('name keys interpolation walk'.split())
+CLIP = frozenset('name keys interpolation walk run jump'.split())
 CLAVE = frozenset('frame pose'.split())
 GIROS = frozenset('forward side turn bend move'.split())
 CAMINATA = frozenset('cycle cycles step lift bounce sway turn lean armSwing armOut elbow travel direction'.split())
+CARRERA = CAMINATA - {'bounce'} | {'flight', 'gravity'}
+SALTO = frozenset('height distance crouch tuck lean armSwing armOut elbow gravity travel direction'.split())
 REPOSO = ('rest', 'reposo')
 
-_APOYO = 0.6                     # parte del ciclo que cada pie pasa en el piso
+G = 9.81
 _ESTIRADA = 0.985                # la pierna no llega a quedar recta: la rodilla no salta
-_PUNTA_ABAJO, _PUNTA_ARRIBA = 32.0, 12.0     # cabeceo del pie (grados)
-_TALON = (0.36, 0.92)            # parte del ciclo en que el talón está levantado y la punta, abajo
+# apoyo: parte del ciclo que cada pie pasa en el piso; talon: parte en que está levantado, con la punta abajo;
+# abajo, arriba: cabeceo del pie (grados); los largos, en fracción de la pierna
+_ANDAR = dict(nombre='walk', apoyo=0.6, talon=(0.36, 0.92), abajo=32.0, arriba=12.0, pico=1.0, step=0.7, lift=0.12, sway=0.04,
+              turn=6, lean=3, armSwing=24, elbow=18)
+_CORRER = dict(nombre='run', talon=(0.14, 0.86), abajo=46.0, arriba=8.0, pico=0.75, step=1.2, lift=0.2, sway=0.015,
+               turn=9, lean=11, armSwing=42, elbow=78)
 
 
 # ----------------------------------------------------------------------------------- cuentas
@@ -292,103 +298,258 @@ def clip_de_poses(esq, clip, poses):
     return fotos, avisos
 
 
-# ----------------------------------------------------------------------------------- caminata
+# ----------------------------------------------------------------------------------- caminar, correr y saltar
 
-def caminata(esq, w, suelas=None):
-    """Un ciclo de caminata con rodillas: el pie de apoyo se queda quieto en el piso, la cadera baja lo justo
-    para que las piernas lleguen y los brazos van al revés que las piernas. `suelas`: {lado: puntos} de cada
-    pie en reposo, para que al girar en el aire no atraviese el piso. Devuelve (fotogramas, info)."""
-    C, N = int(w.get('cycle', 24)), int(w.get('cycles', 2))
-    L = min(esq.largo_pierna(l) for l in LADOS)
-    paso = float(w.get('step', 0.7 * L))
-    alza = float(w.get('lift', 0.12 * L))
-    rebote = float(w.get('bounce', 0.045 * L))
-    vaiven = float(w.get('sway', 0.04 * L))
-    gira, echado = float(w.get('turn', 6)), float(w.get('lean', 3))
-    brazo, codo = float(w.get('armSwing', 24)), float(w.get('elbow', 18))
-    zancada = 2 * paso
+class _Pies:
+    """Dónde van los pies. Cada uno gira sobre el borde de adelante de la suela: es lo último que deja el piso."""
+
+    def __init__(self, esq, suelas):
+        L = min(esq.largo_pierna(l) for l in LADOS)
+        self.esq, self.borde = esq, {}
+        self.suela = {l: np.asarray((suelas or {}).get(l, [esq.h['foot.' + l]['tail']]), float) for l in LADOS}
+        for l, s in self.suela.items():
+            bajos = s[s[:, 2] <= s[:, 2].min() + 0.02 * L]
+            self.borde[l] = bajos[np.argmax(bajos @ ADELANTE)]
+
+    def poner(self, l, x, z, grados):
+        """(dónde queda el tobillo, giro del pie) con el pie corrido `x` hacia adelante, la suela a `z` del piso y la
+        punta `grados` hacia arriba. Lo más bajo de la suela queda justo a esa altura, también si la punta es redonda."""
+        s, b, tob = self.suela[l], self.borde[l], self.esq.h['foot.' + l]['head']
+        g = giro([-1, 0, 0], grados)
+        z += float(s[:, 2].min() - ((s - b) @ g.T + b)[:, 2].min())
+        return ADELANTE * x + ARRIBA * z + g @ (tob - b) + b, g
+
+
+def _brazo(esq, w, l, adelante, codo, abiertos=False):
+    """El brazo colgando (también si está modelado en T) y balanceado `adelante` grados, con el codo doblado. Con
+    `abiertos` gira sobre la línea de los hombros: arriba quedan en V, en vez de cruzarse delante de la cara."""
+    n, s = 'upper_arm.' + l, 1.0 if l == 'L' else -1.0
+    if n not in esq.h:
+        return {}
+    afuera = math.degrees(math.atan2(esq.dir[n][0] * s, -esq.dir[n][2]))
+    baja = giro(esq.ejes(n)[1], float(w.get('armOut', min(afuera, 35.0))) - afuera)
+    eje = [-1, 0, 0] if abiertos else np.cross(baja @ esq.dir[n], ADELANTE)
+    return {n: giro(eje, adelante) @ baja, 'forearm.' + l: esq.local('forearm.' + l, {'bend': codo})}
+
+
+def _rumbo(w):
     d = w.get('direction', [0, -1])
-    rumbo = giro(ARRIBA, math.degrees(math.atan2(d[0], -d[1])))
-    base = esq.h['hips']['head']
+    return giro(ARRIBA, math.degrees(math.atan2(d[0], -d[1])))
 
-    # el pie gira sobre el borde de adelante de la suela: es lo último que deja el piso
-    suela = {l: np.asarray((suelas or {}).get(l, [esq.h['foot.' + l]['tail']]), float) for l in LADOS}
-    borde = {}
-    for l, s in suela.items():
-        bajos = s[s[:, 2] <= s[:, 2].min() + 0.02 * L]
-        borde[l] = bajos[np.argmax(bajos @ ADELANTE)]
+
+def _doblada(giros):
+    """Cuánto está doblada la rodilla que más lo está, en grados."""
+    return max(math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(giros['shin.' + l]) - 1) / 2)))) for l in LADOS)
+
+
+def _alcance(esq, l, cadera, tobillo):
+    """La altura a la que tiene que estar la cadera para que la pierna llegue casi recta, o None si está muy lejos."""
+    hor, R = float(np.linalg.norm((tobillo - cadera)[:2])), esq.largo_pierna(l) * _ESTIRADA
+    return None if hor >= R * 0.95 else tobillo[2] + math.sqrt(R * R - hor * hor)
+
+
+def _vuelo(p, apoyo, T, g):
+    """Cuánto sube la cadera al correr, a `p` (de 0 a 0.5) del ciclo desde que pisa un pie. En el aire, la parábola de la
+    gravedad; en el apoyo, la inversa: el empuje justo para volver a salir. Las dos se unen sin tirones."""
+    en_piso, en_aire = apoyo * T, (0.5 - apoyo) * T
+    if p < apoyo:
+        t = p * T
+        return -0.5 * g * en_aire / en_piso * t * (en_piso - t)
+    t = (p - apoyo) * T
+    return 0.5 * g * t * (en_aire - t)
+
+
+def _ciclo_de_pasos(esq, w, suelas, e, fps):
+    w = {k: v for k, v in w.items() if v is not None}
+    C, N = int(w.get('cycle', 24 if e is _ANDAR else max(8, round(0.6 * fps)))), int(w.get('cycles', 2))
+    L = min(esq.largo_pierna(l) for l in LADOS)
+    paso, alza, vaiven = (float(w.get(k, e[k] * L)) for k in ('step', 'lift', 'sway'))
+    gira, echado, brazo, codo = (float(w.get(k, e[k])) for k in ('turn', 'lean', 'armSwing', 'elbow'))
+    T, grav = C / fps, float(w.get('gravity', G))
+    aire = float(w.get('flight', 0.3)) if e is _CORRER else 0.0
+    apoyo = 0.5 - aire / 2 if e is _CORRER else e['apoyo']
+    zancada = 2 * paso
+    base, pies = esq.h['hips']['head'], _Pies(esq, suelas)
 
     def pie(l, fase):
-        """Cuánto se corrió el tobillo de su reposo (el piso se desliza hacia atrás), el giro del pie y si
-        apoya. El talón se levanta antes de despegar: con el pie plano hasta el final, la pierna llega casi
-        recta y la rodilla se dobla de golpe."""
-        g = -_PUNTA_ABAJO * _loma(fase, *_TALON)
-        if fase < _APOYO:
-            x, z = zancada * (_APOYO / 2 - fase), 0.0
-        else:
-            u = (fase - _APOYO) / (1 - _APOYO)
-            x = zancada * (-_APOYO / 2 + float(suave(u)) - (1 - _APOYO) * u)
-            z = alza * math.sin(math.pi * u) ** 2
-            g += _PUNTA_ARRIBA * _loma(u, 0.6, 1.0)
-        g = giro([-1, 0, 0], g)
-        # lo más bajo de la suela queda justo en el piso (más lo que se alza), también si la punta es redonda
-        z += float(suela[l][:, 2].min() - ((suela[l] - borde[l]) @ g.T + borde[l])[:, 2].min())
-        brazo_pie = esq.h['foot.' + l]['head'] - borde[l]
-        return ADELANTE * x + ARRIBA * z + g @ brazo_pie - brazo_pie, g, fase < _APOYO
+        """El tobillo, el giro del pie y si apoya (el piso se desliza hacia atrás). El talón se levanta antes de
+        despegar: con el pie plano hasta el final, la pierna llega casi recta y la rodilla se dobla de golpe."""
+        x, z, g = zancada * (apoyo / 2 - fase), 0.0, -e['abajo'] * _loma(fase, *e['talon'])
+        if fase >= apoyo:
+            u = (fase - apoyo) / (1 - apoyo)
+            x = zancada * (-apoyo / 2 + float(suave(u)) - (1 - apoyo) * u)
+            z = alza * math.sin(math.pi * u ** e['pico']) ** 2
+            g += e['arriba'] * _loma(u, 0.6, 1.0)
+        return pies.poner(l, x, z, g) + (fase < apoyo,)
 
     cuadros = []
     for i in range(C):
         fase = i / C
         c = math.cos(2 * math.pi * (fase - 0.05))    # 1 cuando el pie izquierdo está más adelante
         gc = giro(ARRIBA, -gira * c) @ esq.local('hips', {'forward': echado * 0.4})
-        xy = np.array([vaiven * math.cos(2 * math.pi * (fase - 0.3)), 0.0, 0.0])
-        sube = rebote * math.cos(4 * math.pi * (fase - 0.3))
-        pies = {l: pie(l, (fase + (0.0 if l == 'L' else 0.5)) % 1.0) for l in LADOS}
-        cuadros.append((fase, c, gc, xy, sube, pies))
+        xy = np.array([vaiven * math.cos(2 * math.pi * (fase - apoyo / 2)), 0.0, 0.0])
+        sube = float(w.get('bounce', 0.045 * L)) * math.cos(4 * math.pi * (fase - 0.3)) if e is _ANDAR \
+            else _vuelo(fase % 0.5, apoyo, T, grav)
+        cuadros.append((fase, c, gc, xy, sube, {l: pie(l, (fase + (0.0 if l == 'L' else 0.5)) % 1.0) for l in LADOS}))
     # la altura de la cadera: la más alta a la que las dos piernas llegan en todos los fotogramas
     altura = 0.0
-    for _, _, gc, xy, sube, pies in cuadros:
+    for _, _, gc, xy, sube, ps in cuadros:
         for l in LADOS:
             cad = base + xy + gc @ (esq.h['thigh.' + l]['head'] - base)
-            tob = esq.h['foot.' + l]['head'] + pies[l][0]
-            hor = float(np.linalg.norm((tob - cad)[:2]))
-            R = esq.largo_pierna(l) * _ESTIRADA
-            if hor >= R * 0.95:
-                raise SpecInvalido('walk: un paso de %.2f m es demasiado largo para piernas de %.2f m; baja step'
-                                   % (paso, esq.largo_pierna(l)))
-            altura = min(altura, tob[2] + math.sqrt(R * R - hor * hor) - cad[2] - sube)
+            llega = _alcance(esq, l, cad, ps[l][0])
+            if llega is None:
+                raise SpecInvalido('%s: un paso de %.2f m es demasiado largo para piernas de %.2f m; baja step'
+                                   % (e['nombre'], paso, esq.largo_pierna(l)))
+            altura = min(altura, llega - cad[2] - sube)
 
     ciclo, rodilla = [], 0.0
-    for fase, c, gc, xy, sube, pies in cuadros:
+    for fase, c, gc, xy, sube, ps in cuadros:
         mov = xy + ARRIBA * (altura + sube)
         giros = {'hips': gc, 'spine': esq.local('spine', {'forward': echado * 0.6}),
                  'chest': giro(ARRIBA, 2 * gira * c), 'head': giro(ARRIBA, -gira * c) @ esq.local('head', {'forward': -echado})}
         for l in LADOS:
             cad = base + mov + gc @ (esq.h['thigh.' + l]['head'] - base)
-            r, _ = esq.pierna(l, gc, cad, esq.h['foot.' + l]['head'] + pies[l][0], pies[l][1])
-            giros.update(r)
-            rodilla = max(rodilla, math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(r['shin.' + l]) - 1) / 2)))))
-            n = 'upper_arm.' + l
-            if n in esq.h:
-                s = 1.0 if l == 'L' else -1.0
-                afuera = math.degrees(math.atan2(esq.dir[n][0] * s, -esq.dir[n][2]))
-                quiere = float(w.get('armOut', min(afuera, 35.0)))
-                baja = giro(esq.ejes(n)[1], quiere - afuera)         # de una pose en T, a colgar
-                va = -brazo * c * s
-                giros[n] = giro(np.cross(baja @ esq.dir[n], ADELANTE), va) @ baja
-                giros['forearm.' + l] = esq.local('forearm.' + l, {'bend': codo * (1 + 0.6 * va / max(brazo, 1e-6))})
-        ciclo.append((giros, mov, [l for l in LADOS if pies[l][2]]))
+            giros.update(esq.pierna(l, gc, cad, ps[l][0], ps[l][1])[0])
+            va = -brazo * c * (1.0 if l == 'L' else -1.0)
+            giros.update(_brazo(esq, w, l, va, codo * (1 + (0.6 if e is _ANDAR else 0.25) * va / max(brazo, 1e-6))))
+        rodilla = max(rodilla, _doblada(giros))
+        ciclo.append((giros, mov, [l for l in LADOS if ps[l][2]]))
 
-    avanza = w.get('travel', True)
-    fotos, apoyo = [], []
+    avanza, rumbo = w.get('travel', True), _rumbo(w)
+    fotos, pisan = [], []
     for i in range(C * N + 1):                       # el último repite al primero: el ciclo cierra sin corte
         giros, mov, pisa = ciclo[i % C]
         mueve = {'hips': mov, 'root': rumbo @ ADELANTE * (zancada * i / C if avanza else 0.0)}
         fotos.append((i + 1, dict(giros, root=rumbo), mueve))
-        apoyo.append(pisa)
-    return fotos, {'step': round(paso, 4), 'stride': round(zancada, 4), 'legLength': round(L, 4),
-                   'distance': round(zancada * N, 4) if avanza else 0.0, 'hipsDrop': round(-altura, 4),
-                   'kneeMax': round(rodilla, 1), '_apoyo': apoyo, '_borde': borde, '_ciclo': C}
+        pisan.append(pisa)
+    info = {'step': round(paso, 4), 'stride': round(zancada, 4), 'legLength': round(L, 4),
+            'distance': round(zancada * N, 4) if avanza else 0.0, 'speed': round(zancada / T, 3), 'hipsDrop': round(float(-altura), 4),
+            'kneeMax': round(rodilla, 1), '_apoyo': pisan, '_borde': pies.borde, '_fijo': bool(avanza), '_cicla': C}
+    if aire:
+        info['airSeconds'] = round(aire / 2 * T, 3)
+    return fotos, info
+
+
+def caminata(esq, w, suelas=None, fps=24):
+    """Un ciclo de caminata con rodillas: el pie de apoyo se queda quieto en el piso, la cadera baja lo justo
+    para que las piernas lleguen y los brazos van al revés que las piernas. `suelas`: {lado: puntos} de cada
+    pie en reposo, para que al girar en el aire no atraviese el piso. Devuelve (fotogramas, info)."""
+    return _ciclo_de_pasos(esq, w, suelas, _ANDAR, fps)
+
+
+def carrera(esq, w, suelas=None, fps=24):
+    """Como la caminata, pero entre paso y paso los dos pies están en el aire (`flight`: qué parte del ciclo)."""
+    return _ciclo_de_pasos(esq, w, suelas, _CORRER, fps)
+
+
+def _tramo(t, claves):
+    """El valor en t pasando con suavidad por [(instante, valor)]."""
+    if t <= claves[0][0]:
+        return claves[0][1]
+    for (a, x), (b, y) in zip(claves, claves[1:]):
+        if t < b:
+            return x + (y - x) * float(suave((t - a) / (b - a)))
+    return claves[-1][1]
+
+
+def salto(esq, w, suelas=None, fps=24):
+    """Un salto con los dos pies: se agacha, empuja, vuela lo que la gravedad manda para `height` (lo que sube la cadera
+    en el aire), cae sobre las puntas y amortigua. `distance`: hacia adelante. Devuelve (fotogramas, info)."""
+    w = {k: v for k, v in w.items() if v is not None}
+    L = min(esq.largo_pierna(l) for l in LADOS)
+    g, alto = float(w.get('gravity', G)), float(w['height'])
+    lejos, agacha = float(w.get('distance', 0.0)), float(w.get('crouch', 0.36 * L))
+    encoge, echado = float(w.get('tuck', 0.22 * L)), float(w.get('lean', 24))
+    brazo, codo = float(w.get('armSwing', 125)), float(w.get('elbow', 22))
+    base, pies = esq.h['hips']['head'], _Pies(esq, suelas)
+    v0 = math.sqrt(2 * g * alto)
+    SALE, CAE = -38.0, -20.0                         # la punta del pie, abajo, al despegar y al caer
+
+    def erguida(corre, punta):
+        """A qué altura de su reposo está la cadera con las piernas casi rectas, sobre las puntas."""
+        return min(_alcance(esq, l, base + ADELANTE * corre + (esq.h['thigh.' + l]['head'] - base), pies.poner(l, 0, 0, punta)[0])
+                   - esq.h['thigh.' + l]['head'][2] for l in LADOS)
+    # Empujar y amortiguar, con aceleración pareja: la cadera sale (y llega) a la velocidad del vuelo. Hacia adelante
+    # igual: arranca, vuela a velocidad pareja y frena. Lo que se adelanta al empujar cambia lo que da la pierna, y
+    # eso cambia el empuje: unas vueltas alcanzan
+    adelanta = frena = 0.0
+    for _ in range(12):
+        try:
+            sale, cae = erguida(adelanta, SALE), erguida(-frena, CAE)
+        except TypeError:
+            sale = -1.0
+        if sale + agacha <= 0.05 * L or cae + agacha <= 0.05 * L:
+            raise SpecInvalido('jump: %.2f m de distance es demasiado para subir %.2f m con piernas de %.2f m; baja distance o '
+                               'sube height' % (lejos, alto, L))
+        # cae con los pies más planos que al despegar, así que baja un poco más de lo que subió
+        v1 = math.sqrt(max(v0 * v0 + 2 * g * (sale - cae), 1e-9))
+        vuela, empuja, absorbe = (v0 + v1) / g, 2 * (sale + agacha) / v0, 2 * (cae + agacha) / v1
+        va = lejos / (vuela + (empuja + absorbe) / 2)
+        adelanta, frena = va * empuja / 2, va * absorbe / 2
+    espera, baja, sube = 0.12, max(0.28, 0.9 * math.sqrt(2 * agacha / g) * 2), max(0.4, 1.2 * math.sqrt(2 * agacha / g) * 2)
+    t1 = espera + baja                               # abajo del todo
+    t2 = t1 + empuja                                 # despega
+    t3 = t2 + vuela                                  # cae
+    t4 = t3 + absorbe                                # abajo otra vez
+    t5 = t4 + sube
+    n = math.ceil((t5 + espera) * fps)
+
+    def cadera(t):
+        """(altura, avance) de la cadera."""
+        if t < t1:
+            return -agacha * _tramo(t, [(espera, 0.0), (t1, 1.0)]), 0.0
+        if t < t2:
+            u = (t - t1) / empuja
+            return -agacha + (sale + agacha) * u * u, adelanta * u * u
+        if t < t3:
+            s = t - t2
+            return sale + v0 * s - 0.5 * g * s * s, adelanta + va * s
+        if t < t4:
+            u = (t4 - t) / absorbe
+            return -agacha + (cae + agacha) * u * u, lejos - frena * u * u
+        return -agacha * _tramo(t, [(t4, 1.0), (t5, 0.0)]), lejos
+
+    avanza, rumbo = w.get('travel', True), _rumbo(w)
+    fotos, pisan, rodilla, arriba = [], [], 0.0, 0.0
+    for i in range(n + 1):
+        t = i / fps
+        z, x = cadera(t)
+        en_aire = t2 < t < t3
+        u = (t - t2) / vuela if en_aire else 0.0
+        punta = _tramo(t, [(t1, 0.0), (t2, SALE), (t3, CAE), (t3 + 0.6 * absorbe, 0.0)])
+        pie_x = lejos * float(suave(u)) if en_aire else 0.0 if t <= t2 else lejos
+        # en el aire los pies suben con el cuerpo, y además se encogen
+        pie_z = 0.5 * g * (t - t2) * (t3 - t) + encoge * math.sin(math.pi * u) ** 2 if en_aire else 0.0
+        raiz = lejos * min(1.0, max(0.0, (t - t2) / vuela))
+        inclina = echado * _tramo(t, [(espera, 0.0), (t1, 1.0), (t2, 0.1), (t2 + vuela / 2, 0.3), (t3, 0.3), (t4, 0.9), (t5, 0.0)])
+        gc = esq.local('hips', {'forward': inclina * 0.45})
+        # agachado, el peso va sobre los pies: la cadera se corre hacia atrás lo que el torso se echa adelante
+        atras = 0.1 * L * max(0.0, -z / agacha)
+        mov = ARRIBA * z + ADELANTE * (x - raiz - atras)
+        giros = {'hips': gc, 'spine': esq.local('spine', {'forward': inclina * 0.3}), 'chest': esq.local('chest', {'forward': inclina * 0.25}),
+                 'head': esq.local('head', {'forward': -inclina * 0.7})}
+        for l in LADOS:
+            cad = base + mov + gc @ (esq.h['thigh.' + l]['head'] - base)
+            tob, gp = pies.poner(l, pie_x - raiz, pie_z, punta)
+            giros.update(esq.pierna(l, gc, cad, tob, gp)[0])
+            atrasado = _tramo(t, [(espera, 0.0), (t1, -0.36), (t2, 0.8), (t2 + vuela * 0.4, 1.0), (t3, 0.55), (t4, 0.1), (t5, 0.0)])
+            giros.update(_brazo(esq, w, l, brazo * atrasado, codo * _tramo(t, [(espera, 0.3), (t1, 1.4), (t2, 0.6), (t3, 1.0), (t5, 0.3)]), True))
+        rodilla, arriba = max(rodilla, _doblada(giros)), max(arriba, z)
+        fotos.append((i + 1, dict(giros, root=rumbo), {'hips': mov, 'root': rumbo @ ADELANTE * (raiz if avanza else 0.0)}))
+        pisan.append([] if en_aire else list(LADOS))
+    return fotos, {'height': round(alto, 4), 'distance': round(lejos, 4) if avanza else 0.0, 'legLength': round(L, 4),
+                   'takeoffFrame': round(float(1 + t2 * fps), 2), 'landingFrame': round(float(1 + t3 * fps), 2), 'airSeconds': round(vuela, 3),
+                   'landingSpeed': round(v1, 3), 'kneeMax': round(rodilla, 1), '_apoyo': pisan, '_borde': pies.borde,
+                   '_fijo': bool(avanza) or not lejos, '_cicla': None}
+
+
+MARCHAS = {'walk': caminata, 'run': carrera, 'jump': salto}
+
+
+def marcha(esq, clip, suelas=None, fps=24):
+    """Los fotogramas de un clip con walk, run o jump; None si es de poses."""
+    k = next((k for k in MARCHAS if k in clip), None)
+    return MARCHAS[k](esq, clip[k], suelas, fps) if k else None
 
 
 # ----------------------------------------------------------------------------------- validar
@@ -518,10 +679,11 @@ def revisar(spec, objetos, mallas, texto='spec'):
         if c['name'] in vistos:
             r.error(en, 'hay dos clips con ese nombre')
         vistos.add(c['name'])
-        if ('walk' in c) == ('keys' in c):
-            r.error(en, 'lleva keys (poses) o walk (caminata), uno de los dos')
-        elif 'walk' in c:
-            _revisar_caminata(r, c['walk'], en + ' walk')
+        que = [k for k in ('keys', *MARCHAS) if k in c]
+        if len(que) != 1:
+            r.error(en, 'lleva keys (poses), walk (caminar), run (correr) o jump (saltar), uno solo')
+        elif que[0] in MARCHAS:
+            _revisar_marcha(r, c[que[0]], '%s %s' % (en, que[0]), que[0])
         else:
             _revisar_claves(r, c, en, poses if isinstance(poses, dict) else {}, antes)
     if spec.get('active') and spec['active'] not in vistos:
@@ -547,12 +709,15 @@ def _revisar_claves(r, clip, en, poses, huesos_):
         r.error(en, 'hacen falta al menos dos keys')
 
 
-def _revisar_caminata(r, w, en):
-    if not r.dic(w, en, CAMINATA):
+def _revisar_marcha(r, w, en, cual):
+    claves = {'walk': CAMINATA, 'run': CARRERA, 'jump': SALTO}[cual]
+    if not r.dic(w, en, claves, ('height',) if cual == 'jump' else ()):
         return
-    minimos = {'cycle': 4, 'cycles': 1, 'step': 0.0, 'lift': 0.0}
-    for k in sorted(set(w) & CAMINATA - {'travel', 'direction'}):
-        _numero(r, w[k], '%s %s' % (en, k), minimos.get(k))
+    minimos = {'cycle': 4, 'cycles': 1, 'step': 0.0, 'lift': 0.0, 'height': 0.01, 'crouch': 0.01, 'tuck': 0.0, 'distance': 0.0,
+               'gravity': 0.1, 'flight': 0.05}
+    for k in sorted(set(w) & claves - {'travel', 'direction'}):
+        if w[k] is not None and _numero(r, w[k], '%s %s' % (en, k), minimos.get(k)) and k == 'flight' and w[k] > 0.7:
+            r.error('%s %s' % (en, k), 'es la parte del ciclo sin ningún pie en el piso: 0.7 como mucho')
     d = w.get('direction')
     if d is not None and not (isinstance(d, list) and len(d) == 2 and all(isinstance(c, (int, float)) for c in d) and any(d)):
-        r.error(en, 'direction es [x, y], hacia dónde camina')
+        r.error(en, 'direction es [x, y], hacia dónde va')
