@@ -112,8 +112,9 @@ for t in ad.nla_tracks:
     t.mute = True
 r = {'huesos': len(arm.data.bones), 'mallas': sorted(o.name for o in bpy.data.objects if o.type == 'MESH')}
 for c in %r:
-    # en FBX, «Esqueleto|Clip»
-    ad.action = next(a for a in bpy.data.actions if a.name == c or a.name.startswith(arm.name) and a.name.endswith('|' + c))
+    # en FBX, «Esqueleto|Clip»; en GLB, Blender 4.2 los llama «Clip_Esqueleto»
+    ad.action = next(a for a in bpy.data.actions if a.name in (c, c + '_' + arm.name)
+                     or a.name.startswith(arm.name) and a.name.endswith('|' + c))
     if hasattr(ad, 'action_slot'):
         ad.action_slot = next(x for x in ad.action.slots if x.target_id_type == 'OBJECT')
     a, b = ad.action.frame_range
