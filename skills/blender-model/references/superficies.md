@@ -28,8 +28,8 @@ y el relieve, a varios tamaños, con nodos: no descarga nada y se ve bien de cer
 - **Tamaño real**: los dibujos están en metros. Un personaje de 1 m o una mesa van bien; en un juguete de 10 cm baja `scale`,
   y en un edificio súbela. Estirar una pieza con `scale` no estira la veta. Cada objeto recibe otro trozo del dibujo.
 - En un personaje con esqueleto el dibujo no resbala al doblar un brazo.
-- El metal necesita algo que reflejar: un mundo con color o un HDRI, y una luz de cada lado. Frente a un fondo vacío
-  parece plástico.
+- El metal necesita algo que reflejar: `"world": { "hdri": "studio" }` y `reflections` ([luz-y-camara.md](luz-y-camara.md)).
+  Frente a un fondo vacío parece plástico.
 - No la pongas en todo: caras y piezas estilizadas se ven mejor lisas. Una o dos superficies por personaje bastan.
 - No se combina con `maps`, `texture` ni `pixels`. `"surface": null` la quita; cambiar solo el `color` la conserva.
 - **No viaja en GLB, FBX ni los demás**: el archivo lleva el color, la rugosidad y el metálico lisos, y `export` lo avisa.

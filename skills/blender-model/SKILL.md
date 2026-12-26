@@ -78,7 +78,8 @@ estilo (proporciones, paleta, tipo de accesorios) y constrúyelo con este mismo 
   "removeDefaults": true,
   "scene": { "engine": "eevee", "resolution": [1920, 1080], "fps": 24, "frames": [1, 120],
              "samples": 64, "transparent": false, "viewTransform": "AgX",
-             "world": { "color": "#20242c", "strength": 0.6, "hdri": "C:/hdri/estudio.exr" } },
+             "reflections": true, "motionBlur": false, "exposure": 0,
+             "world": { "hdri": "studio", "strength": 0.6, "background": "#20242c" } },
   "materials": [
     { "name": "Madera", "color": "#8a5a32", "roughness": 0.55 },
     { "name": "Metal", "color": "#c9ccd1", "metallic": 1, "roughness": 0.3 },
@@ -128,8 +129,8 @@ Todo es opcional salvo `name` en cada objeto. Ejemplo completo: `examples/mesa-c
 | `decal` | `size`: número o `[ancho, alto]`. Pintura plana (ojos, mejillas, manchas, logos, parches) que se pega con `attach` a la superficie y sigue su curvatura |
 | `mesh` | `vertices: [[x,y,z]…]`, `faces: [[i,j,k,…]…]`, `edges` (formas a medida que no salen de lo anterior). Las caras se orientan solas hacia afuera. Con vértices en coordenadas del mundo, pon `location: [0,0,0]` |
 | `text` | `text`, `size`, `extrude`, `bevelDepth`, `align` (left/center/right), `alignY` |
-| `light` | `light`: point/sun/spot/area, `energy` (W; sol: intensidad ~3-5), `color`, `size`, `spotSize`° , `spotBlend` |
-| `camera` | `lens` (mm), `ortho` + `orthoScale`, `focus` (objeto o distancia) + `fstop`, `active` (por defecto sí) |
+| `light` | `light`: point/sun/spot/area, `energy` (W; sol: intensidad ~3-5), `color`, `size`, `sizeY` y `spread`° (area), `spotSize`°, `spotBlend` |
+| `camera` | `lens` (mm), `ortho` + `orthoScale`, `focus` (objeto o distancia) + `fstop`, `handheld` (cámara en mano), `active` (por defecto sí) |
 | `empty` | `display` (plain_axes, arrows, cube…), `size` |
 
 Antes de tocar la escena, `build` revisa el spec entero:
@@ -205,7 +206,7 @@ Principled BSDF: `color`, `metallic`, `roughness`, `ior`, `alpha`, `transmission
 `emissionStrength`, `coat`, `sheen`, `subsurface`, `specular`, `texture` (imagen como color base; ruta
 absoluta o relativa al spec). Colores en hex como en cualquier selector (`#rrggbb`); blender-cli los
 convierte al espacio lineal de Blender. Un `metallic` de 0.8-1 sale casi negro si el mundo es oscuro y no
-hay nada que reflejar (el dorado se ve marrón): usa 0.3-0.5 o un HDRI (`asset`). Una `emission` fuerte
+hay nada que reflejar (el dorado se ve marrón): dale un entorno, `"world": { "hdri": "studio" }` (viene con Blender). Una `emission` fuerte
 aclara y lava el color base; para un objeto que brilla un poco, `emissionStrength` 0.2-0.4.
 
 ### Animación
@@ -233,6 +234,7 @@ Lee la que toque **antes** de usarla: cada una tiene sus parámetros, sus trampa
 | Personajes de dos piernas con esqueleto: codos y rodillas que se doblan, poses, saludar, agacharse, caminar, correr, saltar, clips para un juego (`blender-cli rig`) | [references/esqueleto.md](references/esqueleto.md) |
 | Look low-poly / pixel art de 32 bits | [references/retro.md](references/retro.md) |
 | Que un material parezca de verdad: madera, tela, cuero, cerámica, esmalte, latón, metal, piedra y yeso con veta, relieve y desgaste (`surface`), sin descargar nada | [references/superficies.md](references/superficies.md) |
+| Que un render o una animación parezcan filmados: reflejos, entorno de estudio, desenfoque de movimiento, cámara en mano, foco | [references/luz-y-camara.md](references/luz-y-camara.md) |
 | Importar modelos, HDRI y texturas de Poly Haven, materiales con mapas | [references/recursos.md](references/recursos.md) |
 
 ## Cómo modelar bien con primitivas
@@ -243,8 +245,8 @@ Lee la que toque **antes** de usarla: cada una tiene sus parámetros, sus trampa
 - `bevel` pequeño (1-2 % del tamaño) en casi todo lo rígido: los bordes perfectos se ven falsos.
 - Repetición → `array` o `mirror` en vez de copiar objetos. Huecos → `boolean` con un `cutter`.
 - Formas orgánicas → `subsurf` sobre una malla simple; perfiles → `mesh` con vértices y caras.
-- Luz de estudio: una `area` principal a 45°, una de relleno más débil al otro lado y el mundo oscuro;
-  exteriores: `sun` + mundo azul claro o un HDRI.
+- Luz de estudio: una `area` principal a 45°, una de relleno más débil al otro lado y el entorno `studio` con un `background`
+  oscuro; exteriores: `sun` + mundo azul claro o un HDRI.
 - Escenas de más de ~40 objetos: varios `build` por colección.
 
 ## Lo que `build` no cubre

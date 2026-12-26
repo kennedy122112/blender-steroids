@@ -580,4 +580,142 @@ def lectura():
     check('argumentos que faltan: error en JSON con el uso', not r.get('ok') and r.get('usage'), r)
 
 
-correr((renders, ajuste, lectura, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))
+MANO = '''
+s = bpy.context.scene
+c = bpy.data.objects['Camara']
+def pose(f):
+    s.frame_set(int(f), subframe=f % 1)
+    return c.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.copy()
+def firme():
+    mudas = [k for k in c.constraints if k.name.startswith('bs_mano')]
+    for k in mudas: k.mute = True
+    m = pose(1)
+    for k in mudas: k.mute = False
+    return m
+quieta = firme()
+giros, viajes = [], []
+for f in [1 + i / 2 for i in range(400)]:
+    m = pose(f)
+    giros.append([math.degrees(x) for x in (quieta.to_3x3().inverted() @ m.to_3x3()).to_euler()])
+    viajes.append((m.translation - quieta.translation).length)
+import json as _j
+result = {'giro': [max(abs(g[i]) for g in giros) for i in range(3)], 'viaje': max(viajes),
+          'salto': max(abs(a[0] - b[0]) for a, b in zip(giros, giros[1:])), 'base': [x for fila in quieta for x in fila],
+          'restricciones': [k.name for k in c.constraints], 'vacios': sum(o.name.startswith('bs_mano') for o in bpy.data.objects),
+          'en_escena': [o.name for o in s.objects if o.name.startswith('bs_mano')], 'padre': c.parent.name if c.parent else None,
+          'segundo': giros[48], 'lens': c.data.lens, 'mueve_lens': [k.co[0] for k in ops._fcurve_bag(c.data).fcurves[0].keyframe_points]
+          if ops._fcurve_bag(c.data) else []}
+'''
+
+
+def luz():
+    """La tetera del ejemplo: cámara en mano medida en su matriz, y una bola cromada para ver lo que se refleja."""
+    f = ruta('tetera.blend')
+    ejemplo = os.path.join(EJEMPLOS, 'tetera-cromada.json')
+    r = cli('build', '--file', f, '--spec', ejemplo, '--save', f)
+    check('luz: el ejemplo se arma sin avisos', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
+
+    def mano(archivo):
+        return cli('exec', '--file', archivo, '--script', script('mano.py', MANO)).get('result') or {}
+
+    def igual(a, b):
+        return a and b and max(abs(x - y) for x, y in zip(a, b)) < 1e-5
+
+    def cambia(nombre, datos):
+        g = ruta(nombre + '.blend')
+        r = cli('build', '--file', f, '--spec', spec(nombre + '.json', datos), '--save', g)
+        return r, mano(g)
+    m = mano(f)
+    check('luz: la cámara en mano se mueve sin parar, suave y menos de medio grado, y no deja nada en la escena',
+          m.get('giro') and all(0.4 * t < g <= t + 1e-3 for g, t in zip(m['giro'], (0.5, 0.5, 0.2))) and 0 < m['viaje'] < 0.006
+          and m['salto'] < 0.08 and m['vacios'] == 1 and m['en_escena'] == [], m)
+    r, n = cambia('mano_fps', {'scene': {'fps': 48}, 'animation': [{'object': 'Camara', 'property': 'data.lens', 'keys': [
+        {'frame': 1, 'value': 60}, {'frame': 20, 'value': 70}, {'frame': 40, 'value': 80}]}]})
+    check('luz: otro build no la corre de lugar ni le quita a quién sigue, y conserva el pulso', r.get('ok')
+          and igual(m.get('base'), n.get('base')) and n['restricciones'] == m['restricciones'] and n['vacios'] == 1
+          and 'bs_track' in n['restricciones'] and n['salto'] < m['salto'] * 0.7, [r.get('error'), m, n])
+    r, n = cambia('mano_no', {'objects': [{'name': 'Camara', 'type': 'camera', 'handheld': False}]})
+    check('luz: handheld false la deja firme donde estaba, sin restos', r.get('ok') and max(n.get('giro') or [9]) < 1e-3
+          and igual(m.get('base'), n.get('base')) and n['vacios'] == 0 and n['restricciones'] == ['bs_track'], n)
+    claves = lambda ks: {'animation': [{'object': 'Camara', 'property': 'data.lens', 'interpolation': 'linear',
+                                        'keys': [{'frame': k, 'value': 50 + k} for k in ks]}]}
+    g = ruta('zoom.blend')
+    cli('build', '--file', f, '--spec', spec('zoom1.json', claves([1, 20, 40])), '--save', g)
+    cli('build', '--file', g, '--spec', spec('zoom2.json', claves([1, 30])), '--save', g)
+    n = mano(g)
+    check('luz: repetir un zoom reemplaza sus claves', n.get('mueve_lens') == [1, 30], n.get('mueve_lens'))
+    r = cli('export', '--file', f, '--path', ruta('tetera.glb'))
+    with open(ruta('tetera.glb'), 'rb') as h:
+        check('luz: el pulso no viaja como un objeto en el GLB', r.get('ok') and b'bs_mano' not in h.read(), r)
+
+
+def reflejos():
+    """Una bola cromada entre una caja roja y un piso: qué se ve en ella, y una barra que cruza la imagen."""
+    f = ruta('cromo.blend')
+    base = {'removeDefaults': True, 'scene': {'engine': 'eevee', 'samples': 16, 'resolution': [320, 200], 'fps': 24, 'frames': [1, 9],
+                                             'viewTransform': 'Standard', 'world': {'color': '#000000', 'strength': 0.5}},
+            'materials': [{'name': 'Cromo', 'color': '#ffffff', 'metallic': 1, 'roughness': 0.05},
+                          {'name': 'Roja', 'color': '#ff0000', 'emission': '#ff0000', 'emissionStrength': 1},
+                          {'name': 'Blanca', 'color': '#000000', 'emission': '#ffffff', 'emissionStrength': 1}],
+            'objects': [
+                {'name': 'Bola', 'type': 'uv_sphere', 'radius': 0.5, 'segments': 64, 'rings': 32, 'smooth': True, 'material': 'Cromo'},
+                {'name': 'Caja', 'type': 'cube', 'size': 0.8, 'location': [-1.1, 0, 0], 'material': 'Roja'},
+                {'name': 'Barra', 'type': 'cube', 'size': [0.1, 0.1, 0.5], 'location': [0, 0, 0.9], 'material': 'Blanca'},
+                {'name': 'Camara', 'type': 'camera', 'lens': 50, 'location': [0, -5, 0.2], 'lookAt': [0, 0, 0.2]}],
+            'animation': [{'object': 'Barra', 'property': 'location', 'interpolation': 'linear', 'keys': [
+                {'frame': 1, 'value': [-1.2, 0, 0.9]}, {'frame': 9, 'value': [1.2, 0, 0.9]}]}]}
+    cli('build', '--file', f, '--spec', spec('cromo.json', base), '--save', f)
+    casos = {'nada': {}, 'rayos': {'reflections': True}, 'estudio': {'world': {'hdri': 'studio', 'strength': 1}},
+             'giro': {'world': {'hdri': 'studio', 'strength': 1, 'turn': 90}},
+             'fondo': {'world': {'hdri': 'studio', 'strength': 1, 'background': '#00ff00'}},
+             'blur': {'motionBlur': True}, 'expo': {'exposure': -1}}
+    for n, escena in casos.items():
+        cli('build', '--file', f, '--spec', spec('c_%s.json' % n, {'scene': escena}), '--save', ruta('c_%s.blend' % n))
+        r = cli('render', '--file', ruta('c_%s.blend' % n), '--path', ruta('c_%s.png' % n), '--frame', 5)
+        if not r.get('ok'):
+            check('reflejos: dibuja ' + n, False, r.get('error'))
+    m = cli('exec', '--file', f, '--script', script('cromo.py', '''
+import numpy as np
+result = {}
+for n in %r:
+    im = bpy.data.images.load(%r %% n)
+    w, h = im.size
+    p = np.array(im.pixels).reshape(h, w, 4)[..., :3]
+    # la bola: centro (0, 0, 0), a 5 m; en píxeles, con lens 50 y sensor 36
+    k = 50 / 36 * w / 5
+    cx, cy, r = w / 2, h / 2 - 0.2 * k, 0.5 * k
+    y, x = np.mgrid[0:h, 0:w]
+    bola = p[(x - cx) ** 2 + (y - cy) ** 2 < (0.93 * r) ** 2]
+    fila = p[int(h / 2 + 0.7 * k)].mean(1)
+    result[n] = {'rojo': float((bola[:, 0] - bola[:, 1:].max(1) > 0.2).mean()), 'luz': float(bola.mean()),
+                 'esquina': p[2, w - 3].tolist(), 'caja': p[int(cy), int(cx - 1.1 * k)].tolist(),
+                 'barra': float((fila > 0.05).sum() / k), 'pico': float(fila.max())}
+''' % (sorted(casos), ruta('c_%s.png')))).get('result') or {}
+    v = lambda n, k: m[n][k]
+    check('reflejos: con reflections la bola refleja la caja de al lado; sin él, no', m and v('nada', 'rojo') < 0.005 < 0.02 < v('rayos', 'rojo'), m)
+    check('reflejos: el estudio de Blender se ve en el metal, y turn lo gira', m and v('estudio', 'luz') > v('nada', 'luz') + 0.05
+          and v('giro', 'luz') > 0.05 and abs(v('giro', 'luz') - v('estudio', 'luz')) > 0.002, m)
+    check('reflejos: background cambia lo que ve la cámara y no lo que se refleja', m and v('fondo', 'esquina')[1] > 0.95
+          and v('fondo', 'esquina')[0] < 0.05 and abs(v('fondo', 'luz') - v('estudio', 'luz')) < 0.01, m)
+    # la barra corre 0.3 m por fotograma: con medio fotograma de obturador, la mancha crece 0.15 (un píxel mide 0.02)
+    check('reflejos: motionBlur estira lo que se mueve lo que corresponde', m
+          and abs(v('blur', 'barra') - v('nada', 'barra') - 0.15) < 0.03 and v('blur', 'pico') < v('nada', 'pico') - 0.1, m)
+    check('reflejos: exposure oscurece', m and v('expo', 'caja')[0] < v('nada', 'caja')[0] - 0.15, m)
+    r = cli('exec', '--file', ruta('c_fondo.blend'), '--script', script('fondo_no.py', '''
+s = bpy.context.scene
+antes = s.world.node_tree.nodes['bs_hdri'].image.packed_file is not None
+from blender_steroids import secuencia
+a = secuencia.firma(s, [1, 5])
+ops.op_build({'scene': {'reflections': True}})
+b = secuencia.firma(s, [1, 5])
+ops.op_build({'scene': {'world': {'hdri': None, 'background': None, 'color': '#102030'}}})
+nt = s.world.node_tree
+sale = next(n for n in nt.nodes if n.type == 'OUTPUT_WORLD').inputs['Surface'].links[0].from_node
+result = {'dentro': antes, 'firma': a != b, 'sale': sale.name, 'color': bool(sale.inputs['Color'].links),
+          'restos': [n.name for n in nt.nodes if n.name in ('bs_hdri', 'bs_mezcla', 'bs_fondo')]}
+''')).get('result') or {}
+    check('reflejos: el estudio va dentro del archivo, y null vuelve al color de siempre', r == {'dentro': True, 'firma': True,
+          'sale': 'Background', 'color': False, 'restos': []}, r)
+
+
+correr((renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))
