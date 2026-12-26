@@ -255,6 +255,34 @@ result = r
     r = cli('check', '--file', f, '--animation')
     malos = [c for c in r.get('collisions') or [] if not c['joined']]
     check('caídas: en el ejemplo nada se atraviesa', r.get('ok') and not malos, r.get('error') or malos)
+    # sin esqueleto, el archivo lleva una sola animación con todo a la vez: cada cosa con su movimiento y no el de otra
+    mira = script('caidas_mira.py', '''
+s, r = bpy.context.scene, {}
+usa = [o.animation_data.action for o in bpy.data.objects if o.animation_data and o.animation_data.action]
+a, b = min(x.frame_range[0] for x in usa), max(x.frame_range[1] for x in usa)
+piezas = ('Pelota', 'Plato', 'Tapa', 'Taza', 'Libro')
+for u in (0, 0.05, 0.1, 0.2, 0.43, 0.9):
+    f = a + (b - a) * u
+    s.frame_set(int(f), subframe=f % 1)
+    dg = bpy.context.evaluated_depsgraph_get()
+    m = {n: bpy.data.objects[n].evaluated_get(dg).matrix_world for n in piezas + ('Mesa',)}
+    for n in piezas:                               # respecto de la mesa, que no se mueve
+        r['%s %s' % (n, u)] = [c for q in ((0, 0, 0), (0, 0.1, 0.05)) for c in m[n] @ Vector(q) - m['Mesa'].translation]
+result = r
+''')
+    ref = cli('exec', '--file', f, '--script', mira).get('result') or {}
+
+    def viaja(ext):
+        g = ruta('caidas_%s.blend' % ext)
+        r = cli('export', '--file', f, '--path', ruta('caidas.' + ext))
+        cli('import', '--file', g, '--path', ruta('caidas.' + ext))
+        m = cli('exec', '--file', g, '--script', mira)
+        otra = m.get('result') or {}
+        error = {k: max(abs(a - b) for a, b in zip(ref[k], otra.get(k, [9] * 6))) for k in ref}
+        check('caídas: en %s se mueve todo junto y cada cosa a su manera' % ext, r.get('ok') and error and max(error.values()) < 0.003,
+              [r.get('error'), m.get('error'), {k: round(v, 4) for k, v in error.items() if v >= 0.003}])
+    viaja('fbx')
+    viaja('glb')
     n = script('caidas_n.py', "result = [len(k.keyframe_points) for o in bpy.data.objects if o.animation_data "
                               "for k in ops._fcurve_bag(o).fcurves]")
     antes = cli('exec', '--file', f, '--script', n).get('result')

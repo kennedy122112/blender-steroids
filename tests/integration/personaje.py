@@ -104,20 +104,28 @@ p = puntos('Pies')
 result = [[round(float(c), 5) for c in p[lado].mean(0)] for lado in (p[:, 0] > 0, p[:, 0] <= 0)]
 '''
 
-GLB = '''
+# las cajas de todas las piezas en tres momentos de cada clip, para comparar un archivo reabierto con el original
+MOMENTOS = MALLAS + '''
 arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
 ad = arm.animation_data
-ad.action = next(a for a in bpy.data.actions if a.name.startswith('Agacharse'))
-if hasattr(ad, 'action_slot'):
-    ad.action_slot = ad.action.slots[0]
 for t in ad.nla_tracks:
     t.mute = True
-def alto(f):
-    bpy.context.scene.frame_set(int(f), subframe=f % 1)
-    return bpy.data.objects['Cabeza'].matrix_world.translation.z
-a, b = ad.action.frame_range
-result = [alto(a), alto(a + (b - a) * 19 / 41)]          # el fotograma 20 de 1 a 42
-'''
+r = {'huesos': len(arm.data.bones), 'mallas': sorted(o.name for o in bpy.data.objects if o.type == 'MESH')}
+for c in %r:
+    # en FBX, «Esqueleto|Clip»; en GLB, Blender 4.2 los llama «Clip_Esqueleto»
+    ad.action = next(a for a in bpy.data.actions if a.name in (c, c + '_' + arm.name)
+                     or a.name.startswith(arm.name) and a.name.endswith('|' + c))
+    if hasattr(ad, 'action_slot'):
+        ad.action_slot = next(x for x in ad.action.slots if x.target_id_type == 'OBJECT')
+    a, b = ad.action.frame_range
+    r[c + ' dura'] = float(b - a)
+    for u in (0.1, 0.45, 0.8):
+        f = a + (b - a) * u
+        s.frame_set(int(f), subframe=f %% 1)
+        bpy.context.view_layer.update()
+        r['%%s %%s' %% (c, u)] = cajas({o.name: puntos(o.name) for o in bpy.data.objects if o.type == 'MESH'})
+result = r
+''' % CLIPS
 
 
 def leer(archivo, nombre, codigo):
@@ -133,7 +141,7 @@ def corridas(a, b):
 
 
 def ejemplo():
-    base, con, glb = ruta('brizna.blend'), ruta('brizna_rig.blend'), ruta('brizna.glb')
+    base, con = ruta('brizna.blend'), ruta('brizna_rig.blend')
     r = cli('build', '--file', base, '--spec', FIGURA)
     check('el ejemplo se arma sin avisos', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
     r = cli('rig', '--file', base, '--spec', ESQUELETO, '--save', con)
@@ -150,9 +158,10 @@ def ejemplo():
     otra_vez = shutil.copy(con, ruta('repetido.blend'))
     antes = leer(base, 'antes.py', MALLAS + 'result = cajas(reposo())')
     with ThreadPoolExecutor(3) as ex:
-        m, g, _, _ = (ex.submit(*t) for t in ((leer, con, 'medir.py', MEDIR), (reabrir, con, glb),
-                                           (repetir, otra_vez, antes), (mano_en_la_cabeza, base)))
-        m, alturas = m.result(), g.result()
+        ref = ex.submit(leer, con, 'momentos.py', MOMENTOS)
+        m, *_ = [ex.submit(*t) for t in ((leer, con, 'medir.py', MEDIR), (reabrir, con, '.glb', ref), (reabrir, con, '.fbx', ref),
+                                         (repetir, otra_vez, antes), (mano_en_la_cabeza, base))]
+        m = m.result()
     check('unir las piezas no las mueve', antes and corridas(antes, m.get('cajas')) < 1e-5, corridas(antes, m.get('cajas')))
     check('las botas pisan justo el piso en toda la caminata', m.get('suelo') and max(map(abs, m['suelo'])) < 1e-4, m.get('suelo'))
     check('avanza lo que dice', cerca(m.get('avance'), camina['distance'], 1e-3), [m.get('avance'), camina['distance']])
@@ -169,7 +178,6 @@ def ejemplo():
     check('al saludar la mano sube y no toca la cabeza ni la oreja', m.get('mano') and m['mano'][2] > 0.8
           and m.get('choca', 0) > 1 and m.get('oreja', 0) > 0.01, [m.get('mano'), m.get('choca'), m.get('oreja')])
     check('lo que cuelga de una pieza va con ella', abs(m.get('ojo', 1)) < 1e-4, m.get('ojo'))
-    check('el GLB reabierto se agacha igual', cerca(alturas[0] - alturas[1], m.get('baja', 0)), [alturas, m.get('baja')])
 
 
 def mano_en_la_cabeza(base):
@@ -208,21 +216,37 @@ def repetir(con, antes):
           and 'falta «neck»' in r.get('error', '') and 'le faltan puntos' in r.get('error', ''), r)
 
 
-def reabrir(con, glb):
-    exporta = cli('export', '--file', con, '--path', glb)
-    check('exporta GLB', exporta.get('ok'), exporta.get('error'))
-    if not exporta.get('ok'):
-        return [0, 0]
-    with open(glb, 'rb') as f:
-        datos = f.read()
-    j = json.loads(datos[20:20 + struct.unpack('<I', datos[12:16])[0]])
-    nombres = sorted(a['name'] for a in j.get('animations', []))
-    check('el GLB lleva los cinco clips y la piel de las piezas blandas', nombres == CLIPS
-          and sum('skin' in n for n in j['nodes']) == 5, [nombres, sum('skin' in n for n in j['nodes'])])
-    otro = ruta('reabierto.blend')
-    r = cli('import', '--file', otro, '--path', glb)
-    check('el GLB se vuelve a importar', r.get('ok'), r.get('error'))
-    return leer(otro, 'reabierto.py', GLB) or [0, 0]
+def reabrir(con, ext, ref):
+    """El personaje solo, exportado y abierto aparte: todas las piezas en su sitio, en todos los clips."""
+    path = ruta('brizna' + ext)
+    r = cli('export', '--file', con, '--path', path, '--objects', 'EsqueletoBrizna')
+    check('exporta %s' % ext, r.get('ok'), r.get('error'))
+    if ext == '.glb' and r.get('ok'):
+        with open(path, 'rb') as f:
+            datos = f.read()
+        j = json.loads(datos[20:20 + struct.unpack('<I', datos[12:16])[0]])
+        nombres = sorted(a['name'] for a in j.get('animations', []))
+        check('el GLB lleva los cinco clips y la piel de las piezas blandas', nombres == CLIPS
+              and sum('skin' in n for n in j['nodes']) == 5, [nombres, sum('skin' in n for n in j['nodes'])])
+    otro = ruta('reabierto_%s.blend' % ext[1:])
+    r = cli('import', '--file', otro, '--path', path)
+    check('%s se vuelve a importar' % ext, r.get('ok'), r.get('error'))
+    m = leer(otro, 'momentos_%s.py' % ext[1:], MOMENTOS)
+    ref = ref.result()
+    check('%s: el personaje va entero y solo, sin huesos de relleno' % ext, m.get('huesos') == 19
+          and m.get('mallas') == [n for n in ref['mallas'] if n != 'Piso'], [m.get('huesos'), m.get('mallas')])
+    # import centra el modelo en su base: el mismo corrimiento, chico, para todo y en todo momento
+    k = CLIPS[0] + ' 0.1'
+    corre = [a - b for a, b in zip((m.get(k) or {}).get('Cabeza', [9] * 6), ref[k]['Cabeza'])]
+    check('%s: importado queda centrado y apoyado en el piso' % ext, max(map(abs, corre)) < 0.03 and cerca(corre[2], 0, 5e-4), corre)
+    error = {}
+    for k, piezas in ref.items():
+        if k.endswith('dura'):
+            error[k] = abs(m.get(k, 99) - piezas)
+        elif isinstance(piezas, dict):
+            error[k] = max(abs(a + c - b) for n in piezas if n != 'Piso'
+                           for a, b, c in zip(piezas[n], (m.get(k) or {}).get(n, [9] * 6), corre))
+    check('%s: los cinco clips llegan iguales, a menos de medio milímetro' % ext, error and max(error.values()) < 5e-4, error)
 
 
 def casos():
