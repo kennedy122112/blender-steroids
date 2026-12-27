@@ -212,6 +212,7 @@ class _Armado:
         self.fuentes = {}
         self.en_vista = {}
         self.movimientos = []
+        self.calcos = {}                    # {cuerpo: colores de lo que va pegado encima (ojos, botones)}
         self._pixeles = {}
 
     def pixeles(self, o, clave='image'):
@@ -418,7 +419,7 @@ def _views(bm, o, name, armado):
     top, ruta_t = (armado.pixeles(o, 'top') if o.get('top') else (None, None))
     # pintado, cada cara es un "píxel" de color: más caras para que el borde del pelo no se escalone
     forma = contours.section_shape(int(o.get('segments', 192 if o.get('paint') else 48)),
-                                   float(o.get('roundness', 2.0)), top, o.get('threshold'))
+                                   float(o.get('roundness', 2.0)), top, o.get('threshold'), even=bool(o.get('paint')))
     anillos = []
     for z, x0, x1, y0, y1 in niveles:
         cx, a, cy, b = (x0 + x1) / 2, (x1 - x0) / 2, (y0 + y1) / 2, (y1 - y0) / 2
@@ -431,15 +432,49 @@ def _views(bm, o, name, armado):
         bm.faces.new(anillos[0][::-1])
         bm.faces.new(anillos[-1])
     if o.get('paint'):
-        info['painted'] = _pintar_vistas(bm, o, fr, sd, info['_frames'])
+        info['painted'] = _pintar_vistas(bm, o, fr, sd, info['_frames'],
+                                         armado.calcos.get(name, ()))
     armado.anotar(name, o, info, None, [('front', ruta_f), ('side', ruta_s), ('top', ruta_t)])
 
 
-def _pintar_vistas(bm, o, fr, sd, marcos):
+def _alisar_borde_pintado(bm, vueltas=30):
+    """Los vértices de la línea entre dos colores se corren sobre la superficie hasta que la línea no hace
+    escalera. Cada uno se mueve menos de media cara, así ninguna cara se da vuelta y las esquinas (una
+    patilla) quedan en su lugar."""
+    vecinos = {}
+    for e in bm.edges:
+        if len(e.link_faces) == 2 and e.link_faces[0].material_index != e.link_faces[1].material_index:
+            a, b = e.verts
+            vecinos.setdefault(a, []).append(b)
+            vecinos.setdefault(b, []).append(a)
+    bm.normal_update()
+    # (donde se juntan tres colores, o en la punta de una línea, queda fijo)
+    sueltos = [v for v, q in vecinos.items() if len(q) == 2]
+    base = {v: v.co.copy() for v in vecinos}
+    normal = {v: v.normal.copy() for v in sueltos}
+    tope = {v: 0.45 * min(e.calc_length() for e in v.link_edges) for v in sueltos}
+    pos = {v: c.copy() for v, c in base.items()}
+    for _ in range(vueltas):
+        nueva = {}
+        for v in sueltos:
+            a, b = vecinos[v]
+            d = pos[v].lerp((pos[a] + pos[b]) / 2, 0.5) - base[v]
+            d -= normal[v] * d.dot(normal[v])
+            if d.length > tope[v]:
+                d *= tope[v] / d.length
+            nueva[v] = base[v] + d
+        pos.update(nueva)
+    for v in sueltos:
+        v.co = pos[v]
+
+
+def _pintar_vistas(bm, o, fr, sd, marcos, calcos=()):
     """`paint` {"#rrggbb": "Material", ...}: cada cara del cuerpo toma el material del color más cercano
     de la vista que la mira: las de adelante, del frente; las de los costados, atrás y arriba, del costado
     (el pelo cubre la nuca y deja la cara). Los materiales quedan en `materials` (el de `material`
-    primero) y cada cara con su índice. Devuelve cuántas caras quedaron de cada material."""
+    primero) y cada cara con su índice. `calcos`: colores de las piezas pegadas encima (un ojo): lo que
+    tapan no se pinta de ellas aunque se parezcan a uno de la paleta (un ojo negro, un pelo oscuro).
+    Devuelve cuántas caras quedaron de cada material."""
     import numpy as np
     from . import contours
     pinta = o['paint']
@@ -455,7 +490,19 @@ def _pintar_vistas(bm, o, fr, sd, marcos):
         j = int(np.argmin(d))
         return j, d[j] <= 0.12 ** 2 * 3                    # (cerca de un color de la paleta)
 
-    def muestra(img, marco, u, z):
+    # dónde está lo que va pegado, con su borde (la mezcla del ojo y la piel también se parece al pelo)
+    ajeno = {}
+    for vista, img in (('front', fr), ('side', sd)):
+        m = np.zeros(img.shape[:2], bool)
+        if calcos:
+            px = np.asarray(img)[..., :3]
+            d_paleta = np.min([((px - c) ** 2).sum(-1) for c in rgb], axis=0)
+            d_calco = np.min([((px - contours.hex_rgb(c)) ** 2).sum(-1) for c in calcos], axis=0)
+            m = contours._crecer((d_calco < d_paleta) & (d_calco <= 0.12 ** 2 * 3), 2)
+        ajeno[vista] = m
+
+    def muestra(img, vista, u, z):
+        marco, tapado = marcos[vista], ajeno[vista]
         f = marco['f']
         h, w = f.shape
         col = u / marco['k'] + marco['x0']
@@ -468,26 +515,42 @@ def _pintar_vistas(bm, o, fr, sd, marcos):
                 break
             col += paso
         ci, fi = int(np.clip(round(col), 0, w - 1)), int(np.clip(round(fila), 0, h - 1))
-        j, cerca = de_paleta(img[fi, ci, :3])
+        # el color entre los cuatro píxeles vecinos: el límite entre dos colores queda donde está en el dibujo,
+        # no en el borde de un píxel (salvo junto al fondo, que se mezclaría)
+        y0, x0 = int(np.clip(np.floor(fila), 0, h - 2)), int(np.clip(np.floor(col), 0, w - 2))
+        px = img[fi, ci, :3]
+        if f[y0:y0 + 2, x0:x0 + 2].min() > 0.95:
+            ty, tx = float(np.clip(fila - y0, 0, 1)), float(np.clip(col - x0, 0, 1))
+            q = img[y0:y0 + 2, x0:x0 + 2, :3]
+            px = (q[0, 0] * (1 - tx) + q[0, 1] * tx) * (1 - ty) + (q[1, 0] * (1 - tx) + q[1, 1] * tx) * ty
+        j, cerca = de_paleta(px)
+        cerca = cerca and not tapado[fi, ci]
         # un detalle de otro color (un ojo, un botón: van aparte) toma el color de la paleta que lo rodea
+        # (y la mezcla del límite entre dos colores, el más parecido de los dos)
         r = 2
         while not cerca and r <= 40:
+            vistos = set()
             for dy, dx in ((-r, 0), (r, 0), (0, -r), (0, r), (-r, -r), (-r, r), (r, -r), (r, r)):
                 y_, x_ = fi + dy, ci + dx
-                if 0 <= y_ < h and 0 <= x_ < w and f[y_, x_] > 0.5:
+                if 0 <= y_ < h and 0 <= x_ < w and f[y_, x_] > 0.5 and not tapado[y_, x_]:
                     j2, cerca2 = de_paleta(img[y_, x_, :3])
                     if cerca2:
-                        return j2
+                        if tapado[fi, ci]:
+                            return j2
+                        vistos.add(j2)
+            if vistos:
+                return min(vistos, key=lambda i: ((rgb[i] - px) ** 2).sum())
             r += 2
         return j
+
     def pintar(caras):
         for cara in caras:
             cara.normal_update()
             c, n = cara.calc_center_median(), cara.normal
             if n.y < 0 and abs(n.y) >= abs(n.x) and abs(n.y) >= 0.5 * abs(n.z):
-                j = muestra(fr, marcos['front'], c.x, c.z)
+                j = muestra(fr, 'front', c.x, c.z)
             else:
-                j = muestra(sd, marcos['side'], c.y, c.z)
+                j = muestra(sd, 'side', c.y, c.z)
             cara.material_index = indice[colores[j]]
     pintar(list(bm.faces))
     # el borde entre dos colores (la línea del pelo) sale en escalera de a una cara: se subdividen solo
@@ -501,6 +564,8 @@ def _pintar_vistas(bm, o, fr, sd, marcos):
         res = bmesh.ops.subdivide_edges(bm, edges=aristas, cuts=1, use_grid_fill=True)
         nuevas = {f for f in res['geom'] if isinstance(f, bmesh.types.BMFace)}
         pintar(list(nuevas | {f for f in borde if f.is_valid}))
+    if int(o.get('paintRefine', 2)) > 0:
+        _alisar_borde_pintado(bm)
     cuenta = {}
     for cara in bm.faces:
         nombre = o['materials'][cara.material_index]
@@ -1465,6 +1530,9 @@ def frame_camera(cam, targets=None, direction='iso', margin=1.1):
         dist = radius * 4
     cam.location = center + d * dist
     ca.clip_end = max(ca.clip_end, dist + radius * 4)
+    # de cerca y a algo chico (los ojos de una figura de 12 cm), el corte de fábrica (10 cm) le comía la cabeza
+    if ca.type != 'ORTHO':
+        ca.clip_start = min(ca.clip_start, dist * 0.1)
     _look_at(cam, tuple(center))
 
 
@@ -2079,6 +2147,10 @@ def _armar(spec, warnings):
     cambios = {'created': [], 'updated': [], 'removed': [], 'replaced': []}
     base_dir = spec.get('_baseDir')
     armado = _Armado(base_dir)
+    for o_ in spec.get('objects') or []:
+        a_ = o_.get('attach')
+        if o_.get('type') == 'outline' and o_.get('color') and isinstance(a_, dict) and isinstance(a_.get('to'), str):
+            armado.calcos.setdefault(a_['to'], []).append(o_['color'])
 
     _limpiar(spec, cambios)
     # el pulso de las cámaras en mano se quita para armar (movería lo que se mida o se apunte) y vuelve al final, con las
@@ -2353,9 +2425,14 @@ def op_compose(args):
         canvas = np.zeros((h, ref.shape[1], 4), dtype=np.float32)
         dx = round((rb[0] + rb[2]) / 2 - (gb[0] + gb[2]) / 2)
         dy = rb[1] - gb[1]                              # misma base (filas de abajo arriba)
-        ys, xs = slice(max(0, dy), min(h, ren.shape[0] + dy)), slice(max(0, dx), min(ref.shape[1], ren.shape[1] + dx))
-        canvas[ys, xs] = ren[ys.start - dy:ys.stop - dy, xs.start - dx:xs.stop - dx]
-        ren = canvas
+
+        def poner(img, lienzo, dx, dy):
+            ys, xs = slice(max(0, dy), min(h, img.shape[0] + dy)), slice(max(0, dx), min(lienzo.shape[1], img.shape[1] + dx))
+            lienzo[ys, xs] = img[ys.start - dy:ys.stop - dy, xs.start - dx:xs.stop - dx]
+            return lienzo
+        # la caja se redondea a píxeles enteros: el ajuste fino (0.25 % del alto) deja la mejor superposición
+        fx, fy = mascaras.mejor_corrimiento(rmask, poner(gmask_full, np.zeros_like(rmask), dx, dy), max(1, round(h / 400)))
+        ren = poner(ren, canvas, dx + fx, dy + fy)
         info['scale'] = round(k, 3)
     elif ren.shape[0] != h:
         ren = _resize(ren, round(ren.shape[1] * h / ren.shape[0]), h)

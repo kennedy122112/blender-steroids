@@ -365,12 +365,27 @@ r = {'nuca': material_en(lambda f: abs(f.calc_center_median().x) < 0.004 and f.c
      'pecho': material_en(lambda f: abs(f.calc_center_median().x) < 0.004 and 0.3 * alto < f.calc_center_median().z < 0.42 * alto,
                           lambda f: -f.calc_center_median().y),
      'mats': mats}
+# debajo y alrededor de los ojos (negros, parecidos al pelo) el cuerpo es de piel: si no, asoma un borde dentado
+ojos = [bpy.data.objects['Ojos'].matrix_world @ v.co for v in bpy.data.objects['Ojos'].data.vertices]
+r['bajoOjos'] = sorted({mats[f.material_index] for f in bm.faces if f.calc_center_median().y < 0 and
+                        any((f.calc_center_median().x - p.x) ** 2 + (f.calc_center_median().z - p.z) ** 2 < 0.0005 ** 2 for p in ojos)})
+# los anillos de la cara siguen una curva suave: sin costuras de lado a lado donde cambia el color
+frente, cuantos = {}, {}
+for v in bm.verts:
+    z = round(v.co.z, 6)
+    if 0.62 * alto < z < 0.86 * alto:
+        cuantos[z] = cuantos.get(z, 0) + 1
+        frente[z] = min(v.co.y, frente.get(z, 0))
+# (solo los anillos enteros: en el borde del pelo hay vértices a otras alturas)
+paso = sorted(z for z in frente if cuantos[z] >= 150)
+ang = [math.degrees(math.atan2(frente[b] - frente[a], b - a)) for a, b in zip(paso, paso[1:])]
+r['costura'] = round(max(abs(b - a) for a, b in zip(ang, ang[1:])), 2)
 bm.free()
 result = r
 """
     r = cli('build', '--file', ruta('nico.blend'), '--spec', os.path.join(REPO, 'examples', 'nico.json'))
-    avisos = [w for w in (r.get('warnings') or []) if 'Mangas' not in w]
-    check('build figura sobre base (sin otros avisos)', r.get('ok') and not avisos, r.get('error') or avisos)
+    avisos = r.get('warnings') or []
+    check('build figura sobre base sin avisos', r.get('ok') and not avisos, r.get('error') or avisos)
     o = r.get('outlines') or {}
     pintado = (o.get('Cuerpo') or {}).get('painted') or {}
     check('figura: el cuerpo pintado con los tres materiales', all(pintado.get(n, 0) > 1000 for n in ('Piel', 'Pelo', 'Impermeable')),
@@ -380,6 +395,8 @@ result = r
     n1 = cli('exec', '--file', ruta('nico.blend'), '--script', script('nico.py', NICO)).get('result') or {}
     check('figura: pelo en la nuca, piel en la cara, impermeable en el pecho',
           (n1.get('nuca'), n1.get('cara'), n1.get('pecho')) == ('Pelo', 'Piel', 'Impermeable'), n1)
+    check('figura: piel, no pelo, alrededor de los ojos', n1.get('bajoOjos') == ['Piel'], n1)
+    check('figura: la cara sin costuras', n1.get('costura', 99) < 8, n1)
     r = cli('compare', '--file', ruta('nico.blend'), '--reference', os.path.join(REPO, 'examples', 'nico', 'frente.png'),
             '--view', 'front', '--reference', os.path.join(REPO, 'examples', 'nico', 'lado.png'), '--view', 'right',
             '--ortho', '--engine', 'workbench', '--path', ruta('nico_cmp.png'))

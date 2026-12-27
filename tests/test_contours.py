@@ -651,13 +651,81 @@ class Vinilo(unittest.TestCase):
         # una parte redonda pegada al cuerpo no es un trazo: se informa como bola (centro y radio). La vista
         # de costado de examples/menta: pompón de radio 0.075 en (0.18, 0.275) sobre una silueta de 1.12
         img = leer_png(os.path.join(os.path.dirname(__file__), '..', 'examples', 'menta', 'lado.png'))
-        trazos, info = C.strokes(img, height=1.12, thin=12)
-        self.assertEqual(len(info['blobs']), 1, info['blobs'])
-        b = info['blobs'][0]
-        self.assertAlmostEqual(b['radius'], 0.075, delta=0.004)
-        self.assertAlmostEqual(b['center'][1], 0.275, delta=0.006)
-        self.assertGreater(b['iou'], 0.85)
+        # Se une al cuerpo por un cuello casi tan ancho como él: lo separa su color, con cualquier `thin`, y
+        # también si ese color se excluye para que el cuerpo salga sin él
+        for thin, fuera in ((8, None), (12, None), (12, ['#f0d6a8'])):
+            _, info = C.strokes(img, height=1.12, thin=thin, color='#f0d6a8', exclude=fuera)
+            self.assertEqual(len(info['blobs']), 1, info['blobs'])
+            b = info['blobs'][0]
+            self.assertAlmostEqual(b['radius'], 0.075, delta=0.002)
+            self.assertAlmostEqual(b['center'][1], 0.275, delta=0.003)
+            self.assertGreater(b['iou'], 0.95)
+        trazos, _ = C.strokes(img, height=1.12, thin=12, exclude=['#f0d6a8'])
         self.assertFalse(any(abs(t['start'][0] - 0.19) < 0.05 and abs(t['start'][1] - 0.27) < 0.05 for t in trazos))
+        # un detalle redondo pintado adentro (el ojo) no asoma: no es una bola aparte
+        self.assertEqual(C.strokes(img, height=1.12, thin=12, color='#1c1a22')[1]['blobs'], [])
+
+
+class Costuras(unittest.TestCase):
+    """El borde se mide igual aunque el color de la figura cambie: contra el vecino más oscuro, la piel junto al
+    pelo o a un ojo parecía casi fondo y el cuerpo salía con una costura a esa altura."""
+
+    def test_cambio_de_color(self):
+        # una misma silueta de lados rectos, oscura arriba y clara abajo (y al revés): los lados siguen rectos
+        clara, oscura = np.array((0.98, 0.84, 0.73)), np.array((0.27, 0.18, 0.12))
+        a = _cobertura([rect(-0.3003, -0.4, 0.3003, 0.4)], 512)[..., None]
+        for arriba, abajo in ((oscura, clara), (clara, oscura)):
+            color = np.where((np.arange(512) < 220)[:, None, None], arriba, abajo)
+            img = np.dstack([np.array((0.93, 0.94, 0.95)) * (1 - a) + color * a, np.ones((512, 512))])
+            _, iz, de, _ = C.view_profile(img, levels=400)
+            for lado in (iz, de):
+                self.assertLess(np.ptp(lado[8:-8]), 0.35)                       # píxeles
+
+    def test_nico_sin_costuras(self):
+        # en el dibujo la frente y la cara siguen una curva suave donde cambian el pelo, la piel y el ojo
+        carpeta = os.path.join(os.path.dirname(__file__), '..', 'examples', 'nico')
+        fr, sd = (leer_png(os.path.join(carpeta, n)) for n in ('frente.png', 'lado.png'))
+        niveles, info = C.views_body(fr, sd, 0.12, rings=240, exclude=['#3a3f4a'], exclude_tol=0.05)
+        self.assertTrue(info['targetMet'])
+        n = np.array(niveles)
+        cara = n[(n[:, 0] > 0.075) & (n[:, 0] < 0.102)]
+        pendiente = np.degrees(np.arctan(np.diff(cara[:, 3]) / np.diff(cara[:, 0])))
+        self.assertLess(np.abs(np.diff(pendiente)).max(), 6.0)                  # grados entre anillos
+
+    def test_un_borde_de_verdad_queda(self):
+        # el alisado no se lleva un ala de sombrero: solo escalones más chicos que la tolerancia
+        c = np.r_[np.full(100, 1.0), np.full(100, 1.5)]
+        np.testing.assert_allclose(C._alisar(c, 0.01, 8), c)
+        chico = np.r_[np.full(100, 1.0), np.full(100, 1.01)]
+        s = C._alisar(chico, 0.01, 8)
+        self.assertLess(np.abs(np.diff(s)).max(), 0.004)
+        self.assertLessEqual(np.abs(s - chico).max(), 0.01)
+
+
+class Puntas(unittest.TestCase):
+    """La punta libre de un tubo sigue derecha: con otra pieza dibujada encima se doblaba en un labio."""
+
+    def test_manga_bajo_la_mano(self):
+        img = pintar([([circulo(0.2, -0.15, 0.2)], VERDE)] + miembro((0, 0.15), (0.3, -0.15), 0.09)
+                     + [([circulo(0.05, 0.31, -0.18)], (0.98, 0.84, 0.73))])
+        color = '#%02x%02x%02x' % tuple(int(round(255 * x)) for x in miembro((0, 0), (0.1, 0), 0.05)[0][1])
+        trazos, _ = C.strokes(img, height=1.0, thin=14, color=color)
+        t = trazos[0]
+        p, r = np.array(t['points']), np.array(t['radii'])
+        self.assertEqual(t['attached'], ['start'])
+        d = np.degrees(np.arctan2(*np.gradient(p, axis=0).T[::-1]))
+        self.assertLess(np.ptp(np.unwrap(d, period=360)), 12)                   # derecha
+        self.assertLess(r.max(), 1.1 * np.median(r))
+        punta = p[-1] * 0.63 + [-0.15, -0.23]                       # del marco de la vista al del dibujo
+        self.assertLess(np.hypot(*(punta - [0.31, -0.18])), 0.045)              # entra en la mano, sin hueco
+
+    def test_nico(self):
+        carpeta = os.path.join(os.path.dirname(__file__), '..', 'examples', 'nico')
+        for vista, color, iou in (('frente', '#f5c83c', 0.9), ('frente', '#3c5aa0', 0.95), ('lado', '#3c5aa0', 0.9)):
+            trazos, _ = C.strokes(leer_png(os.path.join(carpeta, vista + '.png')), height=0.12, color=color,
+                                  exclude=['#3a3f4a'], exclude_tol=0.05)
+            self.assertGreater(min(t['iou'] for t in trazos), iou, (vista, color))
+
 
 class Figura(unittest.TestCase):
     """Prueba de la figura de vinilo sobre su base (examples/nico): la base de otro color no es parte de la

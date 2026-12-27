@@ -129,11 +129,13 @@ def coverage(rgba, threshold=None, color=None, color_tol=0.15):
         np.pad(filas, ((15, 15), (0, 0)), mode='edge'), 31, axis=0), axis=-1)
     if np.abs(filas - fondo).max() > 0.03:
         d = np.abs(rgb - filas[:, None, :]).max(axis=-1)
+        resta = rgb - filas[:, None, :]
         fondo = np.median(filas, axis=0)
         borde = np.concatenate([rgb[0] - filas[0], rgb[-1] - filas[-1], rgb[:, 0] - filas,
                                 rgb[:, -1] - filas]) + fondo                       # lo que se aparta de su fila
     else:
-        d = np.abs(rgb - fondo).max(axis=-1)
+        resta = rgb - fondo
+        d = np.abs(resta).max(axis=-1)
     if threshold:
         return np.clip(d / (2 * float(threshold)), 0, 1)
     tinta = d[d > 0.25 * d.max()]
@@ -148,7 +150,49 @@ def coverage(rgba, threshold=None, color=None, color_tol=0.15):
     # borde: su contraste relativo sale bajo y abriría una ranura. Lo que se aparta del fondo y no tiene
     # fondo a 2 px cuenta entero; los bordes contra el fondo quedan con su valor subpíxel.
     cerca_fondo = _max_local((d < minimo).astype(np.float64), 2) > 0
-    return np.where((d > 2 * minimo) & ~cerca_fondo, 1.0, cob)
+    dentro = (d > 2 * minimo) & ~cerca_fondo
+    return np.where(dentro, 1.0, _borde_por_color(resta, d, dentro, cerca_fondo & (d > minimo), cob))
+
+
+def _borde_por_color(resta, d, dentro, borde, cob, r=4):
+    """La cobertura de los píxeles del borde, medida contra el color que la figura tiene ahí. Cada uno es
+    una mezcla del fondo y de lo que hay justo adentro: de los píxeles de adentro que tiene cerca (`r`)
+    se toma el que mejor explica su color, y vale la parte que tiene de él. Contra el más oscuro de los
+    vecinos, la piel junto al pelo (o junto a un ojo) parecía casi fondo: el borde se metía dos o tres
+    píxeles a esa altura y en el cuerpo quedaba una costura de lado a lado. Donde ninguno lo explica (una
+    línea de contorno, una parte finita sin adentro) queda la medida `cob`. `resta`: color menos fondo."""
+    ys, xs = np.nonzero(borde)
+    if not len(ys) or not dentro.any():
+        return cob
+    h, w = d.shape
+    cob, muestra = cob.copy(), dentro.copy()
+    # por tandas: una franja angosta (la piel entre un ojo y el borde) no tiene un adentro propio, y lo toma
+    # de sus vecinos del borde ya resueltos que son enteros de la figura
+    for _ in range(12):
+        p = resta[ys, xs]
+        mejor, alfa = np.full(len(ys), np.inf), np.zeros(len(ys))
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                y, x = ys + dy, xs + dx
+                ok = (y >= 0) & (y < h) & (x >= 0) & (x < w)
+                ok[ok] = muestra[y[ok], x[ok]]
+                if not ok.any():
+                    continue
+                q = resta[y[ok], x[ok]]
+                a = np.clip((p[ok] * q).sum(1) / np.maximum((q * q).sum(1), 1e-12), 0, 1)
+                # a igual color, el más cercano
+                error = np.abs(p[ok] - a[:, None] * q).max(axis=1) + 0.002 * max(abs(dy), abs(dx))
+                gana = error < mejor[ok]
+                i = np.nonzero(ok)[0][gana]
+                mejor[i], alfa[i] = error[gana], a[gana]
+        explica = mejor <= np.maximum(0.03, 0.25 * d[ys, xs])
+        cob[ys[explica], xs[explica]] = alfa[explica]
+        enteros = explica & (alfa > 0.97)
+        muestra[ys[enteros], xs[enteros]] = True
+        ys, xs = ys[~explica], xs[~explica]
+        if not enteros.any() or not len(ys):
+            break
+    return cob
 
 
 _TABLA = {1: [(3, 2)], 2: [(2, 1)], 3: [(3, 1)], 4: [(0, 1)], 5: [(3, 0), (2, 1)], 6: [(0, 2)],
@@ -949,7 +993,7 @@ def _calcular_vista(rgba, thin, threshold, exclude, exclude_tol):
     filas = np.concatenate([l[:, 1] for l in lazos])
     arriba, abajo = float(filas.min()), float(filas.max())
     alto = abajo - arriba
-    f = _quitar_colores(rgba, f, exclude, exclude_tol)
+    entera, f = f, _quitar_colores(rgba, f, exclude, exclude_tol)
     cuerpo, finos = split_thin(f, float(thin) / 100 * alto)
     if not cuerpo.any():
         raise ValueError('No queda cuerpo al quitar las partes finas: baja thin (ahora %s%% del alto)' % thin)
@@ -959,7 +1003,7 @@ def _calcular_vista(rgba, thin, threshold, exclude, exclude_tol):
     ys = np.linspace(pol[:, 1].min() + 0.5, pol[:, 1].max() - 0.5, 200)
     centros = [(c[0] + c[-1]) / 2 for c in (_cortes(pol * [1, -1], -y) for y in ys) if len(c) >= 2]
     x0 = float(np.median(centros))
-    return {'f': f, 'cuerpo': cuerpo, 'finos': finos, 'pol': pol, 'x0': x0, 'abajo': abajo, 'alto': alto}
+    return {'f': f, 'entera': entera, 'cuerpo': cuerpo, 'finos': finos, 'pol': pol, 'x0': x0, 'abajo': abajo, 'alto': alto}
 
 
 def view_profile(rgba, thin=10, threshold=None, levels=600, exclude=None, exclude_tol=0.1, color=None,
@@ -993,9 +1037,10 @@ def view_profile(rgba, thin=10, threshold=None, levels=600, exclude=None, exclud
     return np.array(z), bordes[:, 0], bordes[:, 1], v
 
 
-def section_shape(segments=48, roundness=2.0, top=None, threshold=None):
+def section_shape(segments=48, roundness=2.0, top=None, threshold=None, even=False):
     """Forma de la sección horizontal en el cuadrado [-1, 1]²: una superelipse (roundness 2 = elipse,
-    más = más cuadrada, 1 = rombo) o el contorno de la vista de arriba (`top`, imagen) escalado."""
+    más = más cuadrada, 1 = rombo) o el contorno de la vista de arriba (`top`, imagen) escalado. `even`: puntos
+    a la misma distancia (al pintar, una sección cuadrada dejaba en medio de la cara unas caras muy anchas)."""
     n = int(segments)
     if top is not None:
         f = coverage(top, threshold)
@@ -1008,9 +1053,31 @@ def section_shape(segments=48, roundness=2.0, top=None, threshold=None):
         k = int(np.argmax(q[:, 0] - 1e-6 * np.abs(q[:, 1])))       # arranca a la derecha (ángulo 0)
         return np.roll(q, -k, axis=0)
     e = 2.0 / max(float(roundness), 0.2)
-    t = 2 * np.pi * np.arange(n) / n
+    m = 64 * n if even else n
+    t = 2 * np.pi * np.arange(m) / m
     c, s = np.cos(t), np.sin(t)
-    return np.column_stack([np.sign(c) * np.abs(c) ** e, np.sign(s) * np.abs(s) ** e])
+    p = np.column_stack([np.sign(c) * np.abs(c) ** e, np.sign(s) * np.abs(s) ** e])
+    return resample(p, n) if even else p
+
+
+def _alisar(c, margen, n):
+    """El borde c (uno por altura) sin los escalones más chicos que `margen`: un píxel de ida y vuelta, o un
+    pelo dibujado un píxel más afuera que la piel, daban en el cuerpo una costura de lado a lado. Cada
+    punto va a la parábola que mejor sigue a sus vecinos (`n` a cada lado, con más peso los cercanos): una
+    curva suave no se achica. Donde la parábola se aparta más (una esquina, un borde de verdad) queda lo
+    medido, y nunca se mueve más de `margen`."""
+    if len(c) < 2 * n + 3 or margen <= 0:
+        return c
+    t = np.arange(-n, n + 1) / n
+    peso = (1 - np.abs(t) ** 3 * 0.999) ** 3
+    A = np.column_stack([np.ones_like(t), t, t * t])
+    nucleo = np.linalg.solve(A.T @ (peso[:, None] * A), (A * peso[:, None]).T)[0]
+    s = c.copy()
+    s[n:-n] = np.lib.stride_tricks.sliding_window_view(c, 2 * n + 1) @ nucleo
+    corre = s - c
+    # donde se aparta de más no se toca, ni ahí ni en lo que la parábola alcanza (dejaría una onda al lado)
+    cerca = np.lib.stride_tricks.sliding_window_view(np.pad(np.abs(corre), n, mode='edge'), 2 * n + 1).max(axis=1)
+    return c + corre * np.clip(2 - cerca / margen, 0, 1)
 
 
 def views_body(front, side, height, thin=10, tolerance=0.25, rings=64, threshold=None, levels=400, exclude=None,
@@ -1034,9 +1101,10 @@ def views_body(front, side, height, thin=10, tolerance=0.25, rings=64, threshold
     Z = np.linspace(z0, z1, int(levels))
     curvas = [np.interp(Z, zf, xl), np.interp(Z, zf, xr), np.interp(Z, zs, yl), np.interp(Z, zs, yr)]
     tol = float(tolerance) / 100 * float(height)
+    medidas, curvas = curvas, [_alisar(c, 0.6 * tol, max(3, int(round(0.025 * height / (Z[1] - Z[0]))))) for c in curvas]
     claves = {0, len(Z) - 1}
     for c in curvas:
-        simple = _rdp_abierto(np.column_stack([c, Z]), tol / 2)
+        simple = _rdp_abierto(np.column_stack([c, Z]), 0.4 * tol)
         claves |= {int(np.argmin(np.abs(Z - z))) for z in simple[:, 1]}
     claves = sorted(claves)
     paso = max(1, int(np.ceil((len(Z) - 1) / max(int(rings), 2))))
@@ -1044,7 +1112,8 @@ def views_body(front, side, height, thin=10, tolerance=0.25, rings=64, threshold
         claves += list(range(a_ + paso, b_, paso))
     claves = sorted(set(claves))
     # error perpendicular (un hombro casi horizontal entre dos niveles no es un error de la silueta)
-    err = max(_desvio(np.column_stack([c, Z]), np.column_stack([c[claves], Z[claves]])) for c in curvas)
+    err = max(_desvio(np.column_stack([c, Z]), np.column_stack([a[claves], Z[claves]]))
+              for c, a in zip(medidas, curvas))
     salida = [[float(Z[i])] + [float(c[i]) for c in curvas] for i in claves]
     desfase = abs(zf.min() - zs.min()) + abs(zf.max() - zs.max())
     info = {'height': round(float(height), 4),
@@ -1185,7 +1254,42 @@ def _secciones(g, p, cuerpo, grosor, junto=None):
     return anchos, desvio
 
 
-def _trazo(comp, g, cuerpo, grosor):
+def _puntas_rectas(p, anchos, g, pegado, tapa=None):
+    """El eje con sus puntas libres derechas. En el último tramo, más corto que el radio, el medio de la
+    sección ya no es el eje: un remate torcido, o una mano dibujada encima del puño, lo corren hacia un
+    lado, y el tubo terminaba en un labio doblado. Ese tramo sigue la dirección que el eje traía. Si lo que
+    sigue es otra pieza dibujada encima (`tapa`: la mano, una bota), entra en ella un radio, sin hueco."""
+    if np.isfinite(anchos).sum() < 5:
+        return p
+    for lado, nombre in ((0, 'start'), (1, 'end')):
+        if nombre in pegado:
+            continue
+        q, a = (p, anchos) if lado else (p[::-1], anchos[::-1])      # la punta queda al final
+        # lo que falta hasta la punta, en línea recta: dentro de un pie el eje puede ir y volver
+        falta = np.array([np.linalg.norm(q[k:] - q[k], axis=1).max() for k in range(len(q))])
+        radio = np.where(np.isfinite(a), a / 2, 0.0)
+        i = int(np.argmax(falta <= 1.3 * radio))
+        if not i or i >= len(q) - 1:
+            continue
+        r_ = float(radio[i])
+        j = int(np.argmax(falta <= falta[i] + 2 * r_))
+        if i - j < 3 or falta[0] < 2.5 * r_:
+            continue                                                  # muy corto para saber hacia dónde iba
+        t = (q[i] - q[j]) / max(np.linalg.norm(q[i] - q[j]), 1e-9)
+        recta = q[i] + np.arange(1, max(2, int(3 * r_)))[:, None] * t
+        fuera = _muestrear(g, recta) < 0.5
+        n = int(np.argmax(fuera)) if fuera.any() else len(recta)
+        if tapa is not None and n < len(recta) and _muestrear(tapa, recta[n:n + 3]).max() > 0.5:
+            n = min(len(recta), n + max(1, int(r_)))
+        if n < 1:
+            continue
+        q = np.vstack([q[:i + 1], recta[:n]])
+        p, anchos = (q, np.append(a[:i + 1], np.full(n, np.nan))) if lado else \
+            (q[::-1], np.append(a[:i + 1], np.full(n, np.nan))[::-1])
+    return p
+
+
+def _trazo(comp, g, cuerpo, grosor, tapa=None):
     """Eje y ancho de una parte fina: el esqueleto podado (sin las ramitas de las esquinas), su camino
     más largo suavizado y alargado por la tangente hasta salir de la parte (o entrar al cuerpo), y el
     ancho de cada punto como la integral de la cobertura a lo largo de la normal (subpíxel)."""
@@ -1299,17 +1403,52 @@ def _trazo(comp, g, cuerpo, grosor):
             pegado.append('end' if lado else 'start')
     largo = float(np.linalg.norm(np.diff(p, axis=0), axis=1).sum())
     p = _por_arco(p, max(4, int(np.ceil(largo))))
-    anchos, _ = _secciones(g, p, cuerpo, grosor, junto)
-    # dentro del cuerpo (o donde no se pudo medir) vale el ancho medido más cercano
-    ok = np.isfinite(anchos)
-    if not ok.any():
+
+    def medir(p):
+        crudos, _ = _secciones(g, p, cuerpo, grosor, junto)
+        if tapa is not None and np.isfinite(crudos).any():
+            # una sección que otra pieza tapa en parte (el puño bajo la mano) sale más angosta de lo que es
+            tg = np.gradient(p, axis=0)
+            tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
+            nrm = np.column_stack([-tg[:, 1], tg[:, 0]]) * 0.45 * float(np.nanmedian(crudos))
+            tapada = np.max([_muestrear(tapa, p + s * nrm) for s in (-1, -0.5, 0, 0.5, 1)], axis=0) > 0.5
+            if np.isfinite(crudos[~tapada]).sum() >= 3:
+                crudos[tapada] = np.nan
+        # dentro del cuerpo (o donde no se pudo medir) vale el ancho medido más cercano
+        ok = np.isfinite(crudos)
+        if not ok.any():
+            return crudos, None
+        idx = np.arange(len(p))
+        anchos = np.interp(idx, idx[ok], crudos[ok])
+        if len(anchos) > 9:                                 # mediana (sin picos sueltos) y media móvil
+            anchos[4:-4] = np.median(np.lib.stride_tricks.sliding_window_view(anchos, 9), axis=1)
+        return crudos, _media_movil(np.column_stack([anchos]), 5)[:, 0]
+    crudos, anchos = medir(p)
+    if anchos is None:
         return None
-    idx = np.arange(len(p))
-    anchos = np.interp(idx, idx[ok], anchos[ok])
-    if len(anchos) > 9:                                     # mediana (sin picos sueltos) y media móvil
-        anchos[4:-4] = np.median(np.lib.stride_tricks.sliding_window_view(anchos, 9), axis=1)
-    anchos = _media_movil(np.column_stack([anchos]), 5)[:, 0]
+    # con las puntas derechas solo si así calza mejor (una pierna con su pie dobla de verdad)
+    recta = _puntas_rectas(p, crudos, g, pegado, tapa)
+    if recta is not p:
+        anchos_recta = medir(recta)[1]
+        fuera = cuerpo if tapa is None else cuerpo | (tapa > 0.5)
+        if anchos_recta is not None and _calce(recta, anchos_recta, comp, fuera) > _calce(p, anchos, comp, fuera):
+            p, anchos = recta, anchos_recta
     return p, anchos, pegado
+
+
+def _tubo_plano(p, anchos, shape):
+    """La silueta del tubo de eje p y ese ancho, como máscara."""
+    tg = np.gradient(p, axis=0)
+    tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
+    nrm = np.column_stack([-tg[:, 1], tg[:, 0]])
+    borde = np.vstack([p + nrm * anchos[:, None] / 2, (p - nrm * anchos[:, None] / 2)[::-1]])
+    return rasterize([borde * [1, -1]], shape, (0.0, 0.0), 1.0)
+
+
+def _calce(p, anchos, comp, cuerpo):
+    """IoU de la silueta del tubo contra la parte medida, fuera del cuerpo."""
+    hecho = _tubo_plano(p, anchos, comp.shape) & ~cuerpo
+    return float((hecho & comp).sum() / max((hecho | (comp & ~cuerpo)).sum(), 1))
 
 
 def _bola(comp, cuerpo):
@@ -1376,6 +1515,8 @@ def strokes(rgba, height=None, thin=10, threshold=None, color=None, color_tol=0.
     fuente = np.minimum(color_coverage(rgba, color, color_tol), v['f']) if color else v['f']
     finos = v['finos'] & (fuente > 0.5)
     g = fuente * ~v['cuerpo']
+    # lo que la figura tiene ahí de otro color: una pieza dibujada encima, que tapa la punta del trazo
+    tapa = np.clip(v['f'] - fuente, 0, 1) if color else None
     salida, bolas = [], []
     h, w = finos.shape
     area_min = (0.008 * v['alto']) ** 2
@@ -1398,7 +1539,8 @@ def strokes(rgba, height=None, thin=10, threshold=None, color=None, color_tol=0.
             while e.any() and grosor < 4 * grosor_max:
                 e = _encoger(e, 1)
                 grosor += 2
-            r = _trazo(c_, g[rec_] * ~apoyo[rec_] * _crecer(c_, 2), apoyo[rec_], max(grosor, 2))
+            r = _trazo(c_, g[rec_] * ~apoyo[rec_] * _crecer(c_, 2), apoyo[rec_], max(grosor, 2),
+                       None if tapa is None else tapa[rec_])
             if r is not None:
                 p, anchos, pegado = r
                 largo = float(np.linalg.norm(np.diff(p, axis=0), axis=1).sum())
@@ -1414,13 +1556,11 @@ def strokes(rgba, height=None, thin=10, threshold=None, color=None, color_tol=0.
                                   'radius': round(float(rr * k), 5), 'iou': round(iou_b, 3)})
                 continue
             # IoU de la silueta reconstruida (fuera de lo ya hecho) contra la parte medida
-            tg = np.gradient(p, axis=0)
-            tg /= np.maximum(np.linalg.norm(tg, axis=1, keepdims=True), 1e-9)
-            nrm = np.column_stack([-tg[:, 1], tg[:, 0]])
-            borde = np.vstack([p + nrm * anchos[:, None] / 2, (p - nrm * anchos[:, None] / 2)[::-1]])
-            hecho = rasterize([borde * [1, -1]], c_.shape, (0.0, 0.0), 1.0)
+            hecho = _tubo_plano(p, anchos, c_.shape)
             # (solo cerca del tubo: las ramas que salen de él se miden aparte)
             afuera = ~apoyo[rec_] & _crecer(hecho, max(2, int(0.5 * ancho)))
+            if tapa is not None:
+                afuera &= ~(tapa[rec_] > 0.5)                   # ahí no se ve si está o no
             iou = float((hecho & c_ & afuera).sum() / max(((hecho | c_) & afuera).sum(), 1))
             if padre is not None and (iou < 0.6 or ancho < 0.2 * ancho_padre or largo < 0.8 * ancho_padre):
                 continue                                    # lo que sobra junto al tubo de la rama madre
@@ -1475,6 +1615,24 @@ def strokes(rgba, height=None, thin=10, threshold=None, color=None, color_tol=0.
             mr[cerca] = np.interp(i_[cerca], i_[~cerca], mr[~cerca])
             madre['radii'] = [round(float(x), 5) for x in mr]
             madre['radius'] = [round(float(mr.min()), 4), round(float(mr.max()), 4)]
+    if color:
+        # una bola pegada al cuerpo por un cuello casi tan ancho como ella (un pompón en la espalda) no es una
+        # parte fina, pero su color la separa: lo de ese color que asoma de la figura y es redondo. Vale aunque
+        # ese color esté en `exclude` (así el cuerpo sale sin ella, y ella en el mismo marco)
+        entera = v['entera'] > 0.5
+        suyo = np.minimum(color_coverage(rgba, color, color_tol), v['entera'])
+        for reg in regions(trace(suyo), min_area=area_min):
+            comp = _rellenar(reg, finos.shape) & (suyo > 0.5)
+            if not comp.any() or (comp & v['finos']).sum() > 0.2 * comp.sum():
+                continue
+            orilla = comp & ~_encoger(comp, 1)
+            if (orilla & _crecer(~entera, 2)).sum() < 0.4 * orilla.sum():
+                continue                                    # un detalle pintado adentro (un ojo, un botón)
+            bola = _bola(comp, entera & ~comp)
+            if bola is not None and bola[1] <= grosor_max and bola[2] >= IOU_BOLA:
+                (cx, cy), rr, iou_b = bola
+                bolas.append({'center': [round(float((cx - v['x0']) * k), 5), round(float((v['abajo'] - cy) * k), 5)],
+                              'radius': round(float(rr * k), 5), 'iou': round(iou_b, 3)})
     orden = sorted(range(len(salida)), key=lambda i: -salida[i]['length'])
     nuevo = {viejo: i for i, viejo in enumerate(orden)}
     salida = [salida[i] for i in orden]
