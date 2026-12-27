@@ -1006,12 +1006,52 @@ def _calcular_vista(rgba, thin, threshold, exclude, exclude_tol):
     return {'f': f, 'entera': entera, 'cuerpo': cuerpo, 'finos': finos, 'pol': pol, 'x0': x0, 'abajo': abajo, 'alto': alto}
 
 
+def _bajo_lo_de_encima(z, borde, lado, rgba, v, colores, tol):
+    """El borde del cuerpo donde otra pieza dibujada encima (`colores`: un ala que asoma por el costado) lo
+    tapa: en esas alturas el contorno es el de esa pieza y el cuerpo, que es una sección entera, se
+    ensanchaba de golpe todo alrededor. Ahí sigue la curva que trae de arriba y de abajo. `lado`: 1 el
+    borde izquierdo, -1 el derecho. Devuelve (borde, qué alturas estaban tapadas)."""
+    encima = np.max([color_coverage(rgba, c, tol) for c in colores], axis=0) > 0.5
+    h, w = encima.shape
+    fila = np.clip(np.round(v['abajo'] - z).astype(int), 0, h - 1)
+    x = borde + v['x0']
+    tapado = np.zeros(len(z), bool)
+    for k in (1, 2, 3, 4):                                  # justo adentro del borde (en él, la mezcla con el fondo)
+        tapado |= encima[fila, np.clip(np.round(x + lado * k).astype(int), 0, w - 1)]
+    paso = max(float(np.median(np.diff(z))), 1e-9)
+    n = max(1, int(round(4 / paso)))                        # unos 4 px más: el borde de la pieza y su redondeo
+    tapado = np.lib.stride_tricks.sliding_window_view(np.pad(tapado, n), 2 * n + 1).any(axis=1)
+    m = max(6, int(round(0.05 * v['alto'] / paso)))         # de cuánto se toma la dirección que trae
+    borde, i = borde.copy(), 0
+    while i < len(z):
+        if not tapado[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(z) and tapado[j + 1]:
+            j += 1
+        antes, luego = np.arange(max(0, i - m), i), np.arange(j + 1, min(len(z), j + 1 + m))
+        antes, luego = antes[~tapado[antes]], luego[~tapado[luego]]
+        if len(antes) >= 5 and len(luego) >= 5:             # (en la punta de la figura no hay de dónde seguir)
+            (p0, d0), (p1, d1) = [(np.polyval(c, 0.0), c[1]) for c in
+                                  (np.polyfit(z[q] - z[e], borde[q], 2) for q, e in ((antes, i - 1), (luego, j + 1)))]
+            largo = z[j + 1] - z[i - 1]
+            t = (z[i:j + 1] - z[i - 1]) / largo
+            borde[i:j + 1] = ((2 * t ** 3 - 3 * t ** 2 + 1) * p0 + (t ** 3 - 2 * t ** 2 + t) * largo * d0
+                              + (3 * t ** 2 - 2 * t ** 3) * p1 + (t ** 3 - t ** 2) * largo * d1)
+        else:
+            tapado[i:j + 1] = False
+        i = j + 1
+    return borde, tapado
+
+
 def view_profile(rgba, thin=10, threshold=None, levels=600, exclude=None, exclude_tol=0.1, color=None,
-                 color_tol=0.15, pick=None):
+                 color_tol=0.15, pick=None, over=None):
     """El cuerpo de una vista (sin asas ni picos): por cada altura, dónde empieza y dónde termina. Devuelve
     (z, izquierda, derecha) en píxeles, z desde abajo de la silueta entera y x desde el centro del
     cuerpo, y la vista (_vista). Con `color`, en vez del cuerpo, las regiones de ese color (una bota, un
-    gorro), enteras y en el mismo marco: `pick` elige regiones, de la de más área a la de menos."""
+    gorro), enteras y en el mismo marco: `pick` elige regiones, de la de más área a la de menos. `over`:
+    colores de lo que está dibujado encima y tapa el borde del cuerpo (unas alas): ver _bajo_lo_de_encima."""
     v = _vista(rgba, thin, threshold, exclude, exclude_tol)
     pols = [v['pol'] * [1, -1]]                            # y hacia arriba
     if color:
@@ -1034,7 +1074,13 @@ def view_profile(rgba, thin=10, threshold=None, levels=600, exclude=None, exclud
     # donde se cortó una parte fina el borde es escalonado (sin antialias): medio píxel de ida y vuelta
     # que en la malla se ve como anillos. Una media de 5 niveles (unos 2 px) lo alisa.
     bordes = _media_movil(np.column_stack([iz, de]), 5)
-    return np.array(z), bordes[:, 0], bordes[:, 1], v
+    z, iz, de = np.array(z), bordes[:, 0], bordes[:, 1]
+    if over and not color:
+        colores = [over] if isinstance(over, str) else list(over)
+        iz, a = _bajo_lo_de_encima(z, iz, 1, rgba, v, colores, exclude_tol)
+        de, b = _bajo_lo_de_encima(z, de, -1, rgba, v, colores, exclude_tol)
+        v = dict(v, tapado=float((a | b).mean()))
+    return z, iz, de, v
 
 
 def section_shape(segments=48, roundness=2.0, top=None, threshold=None, even=False):
@@ -1081,7 +1127,7 @@ def _alisar(c, margen, n):
 
 
 def views_body(front, side, height, thin=10, tolerance=0.25, rings=64, threshold=None, levels=400, exclude=None,
-               exclude_tol=0.1, color=None, color_tol=0.15, pick_front=None, pick_side=None):
+               exclude_tol=0.1, color=None, color_tol=0.15, pick_front=None, pick_side=None, over=None):
     """Cuerpo a partir de dos vistas (frente: X a la derecha; costado, la vista derecha: Y a la derecha),
     sin sus partes finas: en cada altura el frente da dónde empieza y termina en X y el costado en Y, y
     la sección es una forma (section_shape) inscrita en ese rectángulo, así el cuerpo calza con las dos
@@ -1089,9 +1135,9 @@ def views_body(front, side, height, thin=10, tolerance=0.25, rings=64, threshold
     juguete, el cuerpo de un pájaro. `height` es el alto de la silueta entera (con asas) en las dos
     imágenes. Devuelve (niveles [[z, x0, x1, y0, y1], ...] en metros, info)."""
     zf, xl, xr, vf = view_profile(front, thin, threshold, exclude=exclude, exclude_tol=exclude_tol, color=color,
-                                  color_tol=color_tol, pick=pick_front)
+                                  color_tol=color_tol, pick=pick_front, over=over)
     zs, yl, yr, vs = view_profile(side, thin, threshold, exclude=exclude, exclude_tol=exclude_tol, color=color,
-                                  color_tol=color_tol, pick=pick_side)
+                                  color_tol=color_tol, pick=pick_side, over=over)
     kf, ks = float(height) / vf['alto'], float(height) / vs['alto']
     zf, xl, xr = zf * kf, xl * kf, xr * kf
     zs, yl, yr = zs * ks, yl * ks, yr * ks
@@ -1125,6 +1171,9 @@ def views_body(front, side, height, thin=10, tolerance=0.25, rings=64, threshold
             # el marco de cada vista (metros por píxel, centro y abajo en píxeles) y su cobertura, para pintar
             '_frames': {'front': {'k': kf, 'x0': vf['x0'], 'abajo': vf['abajo'], 'f': vf['f']},
                         'side': {'k': ks, 'x0': vs['x0'], 'abajo': vs['abajo'], 'f': vs['f']}}}
+    if over:
+        # en qué parte del alto se siguió la curva por debajo de lo de encima, en cada vista (0: no tapaba el borde)
+        info['coveredPercent'] = [round(100 * w.get('tapado', 0.0), 1) for w in (vf, vs)]
     return salida, info
 
 

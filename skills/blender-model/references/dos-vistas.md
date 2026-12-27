@@ -86,23 +86,30 @@ tubo se mete en él, sin huecos.
   -0.3 y -0.7. Con `AgX` salen lavados: en Lumo, Menta y la regadera el color se aleja del dibujo el triple.
 - **Una figura completa** (`examples/pajaro.json`, un pájaro sobre una rama): cuerpo y cabeza con `views`;
   rama, cola, pico y pata con `stroke` desde el perfil; las dos patas con `stroke` + `color` desde el
-  frente; ala, panza y ojos con `outline` + `color` + `inView` + `attach`; alas con `wrap: "bake"` que
+  frente; alas, ojos (uno a cada lado, desde el perfil: `side` back y `scale` [-1, 1, 1] para el otro) y panza
+  con `outline` + `color` + `inView` + `attach`; alas con `wrap: "bake"` que
   aletean desde un `empty` por hombro (`motion` oscillate) y cola desde otro en su raíz. Calza 0.988 de
-  perfil y 0.983 de frente. Si una vista muestra una pieza aparte pegada al borde (alas plegadas vistas
-  de frente), el cuerpo la incluye y queda un poco más ancho a esa altura.
+  perfil y 0.981 de frente. De frente las alas plegadas asoman por los costados: `over` con su color evita
+  que ensanchen el cuerpo (abajo).
 - **Un personaje** (`examples/lumo.json`, una criatura bípeda original): cabeza y torso con `views`;
   orejas (por `color`), brazos y patas con `stroke` desde el frente y `side` para su profundidad; cola
   con `stroke` desde el costado y su hoja con `outline` `inView` de costado; cara, brillos y mejillas por
   color con `project: "view"`, y la panza. Los brazos saludan desde un `empty` por hombro y la cola se
   mueve desde su raíz. Calza 0.976 de frente y 0.981 de costado.
-- **Una base u otra pieza de otro color pegada a la figura** (la base redonda de una figura de vinilo, unas
-  alas plegadas al costado): `exclude: ["#rrggbb"]` (con `excludeTolerance`, 0.1; bájala si un color
+- **Una base u otra pieza de otro color pegada a la figura** (la base redonda de una figura de vinilo):
+  `exclude: ["#rrggbb"]` (con `excludeTolerance`, 0.1; bájala si un color
   vecino es parecido, como unas botas negras sobre una base gris oscura) la saca de la figura en
   `views`, `stroke` y `outline` con `inView`. El marco no cambia: `height` sigue siendo el alto de la
   silueta entera, así todas las piezas encajan. La base misma: `views` con su `color` (y `pickFront`/
   `pickSide`), no un `lathe` desde una sola imagen: el torno queda centrado en esa vista, y si de costado
   el cuerpo no está en el centro del dibujo (un hocico corre la cabeza hacia adelante) la figura queda
   corrida sobre su base (en un dragoncito, de 0.904 a 0.961 de costado al cambiarla).
+- **Algo dibujado encima que asoma por el borde** (unas alas plegadas a los costados, un bolso): sus puntas
+  ensanchan el cuerpo de golpe, y como cada altura es una sección entera queda un escalón todo alrededor.
+  `over: ["#rrggbb"]` en el `views` (el color de esa pieza): en esas alturas el borde sigue la curva que trae
+  de arriba y de abajo. `coveredPercent` dice en qué parte del alto de cada vista lo hizo (0: ese color no
+  tapa el borde). La pieza va aparte (`outline` + `attach`). `exclude` es para otra cosa: lo que no es figura
+  (una base) o está detrás del cuerpo; usado con unas alas dejaría un hueco en el costado.
 - **Varios colores en un cuerpo** (pelo, piel y ropa en la cabeza y el torso de una figura): `paint:
   {"#rrggbb": "Material", ...}` pinta cada cara con el material del color más cercano de la vista que
   la mira (las de adelante, del frente; costados, atrás y arriba, del costado: el pelo cubre la nuca y

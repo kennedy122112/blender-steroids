@@ -415,7 +415,7 @@ def _views(bm, o, name, armado):
                                         threshold=o.get('threshold'), exclude=o.get('exclude'),
                                         exclude_tol=float(o.get('excludeTolerance', 0.1)), color=o.get('color'),
                                         color_tol=float(o.get('colorTolerance', 0.15)), pick_front=o.get('pickFront'),
-                                        pick_side=o.get('pickSide'))
+                                        pick_side=o.get('pickSide'), over=o.get('over'))
     top, ruta_t = (armado.pixeles(o, 'top') if o.get('top') else (None, None))
     # pintado, cada cara es un "píxel" de color: más caras para que el borde del pelo no se escalone
     forma = contours.section_shape(int(o.get('segments', 192 if o.get('paint') else 48)),
