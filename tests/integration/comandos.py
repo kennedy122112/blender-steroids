@@ -753,4 +753,41 @@ result = {'dentro': antes, 'firma': a != b, 'sale': sale.name, 'color': bool(sal
           'sale': 'Background', 'color': False, 'restos': []}, r)
 
 
-correr((renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))
+
+def calcos():
+    # algo pintado en una pieza que se inclina: la placa plana la atraviesa, y la mitad que arranca adentro (o más
+    # cerca de la cara de atrás) también tiene que quedar encima, del lado que se pide y en una sola capa
+    def calco(nombre, lado, **mas):
+        return dict({'name': nombre, 'type': 'outline', 'points': [[-0.02, -0.14], [0.02, -0.14], [0.02, 0.14], [-0.02, 0.14]],
+                     'plane': 'XY', 'thickness': 0.002, 'location': [0, 0, 0.2],
+                     'attach': dict({'to': 'Oreja', 'side': lado, 'offset': 0.002, 'wrap': True, 'project': 'view'}, **mas)})
+    datos = {'removeDefaults': True, 'objects': [
+        {'name': 'Oreja', 'type': 'tube', 'points': [[0, -0.12, 0], [0, 0.12, 0.4]], 'radius': 0.05, 'segments': 32, 'smooth': True},
+        calco('Delante', 'front'), calco('Detras', 'back'), calco('Horneado', 'front', wrap='bake'),
+        dict(calco('Reflejado', 'back', wrap='bake'), scale=[-1, 1, 1])]}
+    r = cli('build', '--file', ruta('calcos.blend'), '--spec', spec('calcos.json', datos))
+    check('calcos: build', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
+    m = cli('exec', '--file', ruta('calcos.blend'), '--script', script('calcos.py', '''
+dg = bpy.context.evaluated_depsgraph_get()
+oreja = bpy.data.objects['Oreja'].evaluated_get(dg)
+inv = bpy.data.objects['Oreja'].matrix_world.inverted()
+result = {}
+for n, y in (('Delante', -1), ('Detras', 1), ('Horneado', -1), ('Reflejado', 1)):
+    o = bpy.data.objects[n]
+    me = o.evaluated_get(dg).to_mesh()
+    alto = []                                            # cuánto sobresale cada punto de la cara que se ve desde ese lado
+    for v in me.vertices:
+        p = o.matrix_world @ v.co
+        ok, loc, _, _ = oreja.ray_cast(inv @ Vector((p.x, y, p.z)), Vector((0, -y, 0)))
+        if ok:
+            alto.append((p.y - loc.y) * y)
+    z = [round(v.co.z, 5) for v in o.data.vertices]
+    result[n] = [len(alto), round(min(alto), 4), round(max(alto), 4), len(set(z))]
+''')).get('result') or {}
+    for n in ('Delante', 'Detras', 'Horneado', 'Reflejado'):
+        x = m.get(n) or [0, -1, 9, 9]
+        check('calcos: %s entero sobre la superficie inclinada' % n, x[0] > 100 and 0.001 < x[1] and x[2] < 0.004, m)
+    check('calcos: sin la capa de atrás (se pelearía con la de adelante)', (m.get('Delante') or [0] * 4)[3] == 1, m)
+
+
+correr((calcos, renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))
