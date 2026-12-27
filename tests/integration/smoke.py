@@ -199,6 +199,14 @@ r = {}
 for n in ('AlaI', 'AlaD'):
     o = bpy.data.objects[n]
     r[n] = {'mods': [m.type for m in o.modifiers], 'verts': len(o.data.vertices)}
+# el ancho del cuerpo (de frente) altura por altura: un quiebre es un escalón todo alrededor
+ancho = {}
+for v in bpy.data.objects['Cuerpo'].data.vertices:
+    z = round(v.co.z, 6)
+    ancho[z] = max(ancho.get(z, 0), v.co.y)
+zs = sorted(z for z in ancho if 0.032 < z < 0.07)
+ang = [math.degrees(math.atan2(ancho[b] - ancho[a], b - a)) for a, b in zip(zs, zs[1:])]
+r['quiebre'] = round(max(abs(b - a) for a, b in zip(ang, ang[1:])), 1)
 s = bpy.context.scene
 h = bpy.data.objects['HombroI']
 s.frame_set(1)
@@ -213,9 +221,12 @@ result = r
     check('pájaro: cuerpo desde dos vistas', (o.get('Cuerpo') or {}).get('targetMet'), o.get('Cuerpo'))
     ramas = (o.get('Rama') or {}).get('strokes', [])
     check('pájaro: la pata nace de la rama', any(t.get('parent') == 0 for t in ramas), ramas)
-    check('pájaro: ala y ojos en su lugar de la vista', all('at' in (o.get(n) or {}) for n in ('AlaI', 'Ojos', 'Panza'))
-          and (o.get('Ojos') or {}).get('regions') == 2, {n: o.get(n) for n in ('AlaI', 'Ojos')})
+    check('pájaro: ala y ojos en su lugar de la vista', all('at' in (o.get(n) or {}) for n in ('AlaI', 'OjoI', 'Panza'))
+          and all((o.get(n) or {}).get('regions') == 1 for n in ('OjoI', 'OjoD', 'BrilloI', 'BrilloD')),
+          {n: o.get(n) for n in ('AlaI', 'OjoI', 'BrilloI')})
     a1 = (cli('exec', '--file', ruta('pajaro.blend'), '--script', script('alas_pajaro.py', ALAS)).get('result') or {})
+    check('pájaro: las alas dibujadas encima no ensanchan el cuerpo', a1.get('quiebre', 99) < 8
+          and min((o.get('Cuerpo') or {}).get('coveredPercent') or [0]) > 5, [a1, o.get('Cuerpo')])
     check('pájaro: alas curvadas sin modificadores y aleteando', a1.get('AlaI', {}).get('mods') == []
           and a1.get('AlaI', {}).get('verts', 0) > 400 and abs(a1.get('rot1', 9)) < 0.01 and abs(a1.get('rot5', 0)) > 5, a1)
     r = cli('build', '--file', ruta('pajaro.blend'), '--spec', os.path.join(REPO, 'examples', 'pajaro.json'))

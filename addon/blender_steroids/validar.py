@@ -60,7 +60,7 @@ TIPOS = {
     'outline': _k(_IMAGEN + ' image points holes thickness width tolerance method plane output resolution '
                   'pick inView view'),
     'views': _k(_IMAGEN + ' front side top tolerance roundness segments rings cap paint paintRefine '
-                'pickFront pickSide'),
+                'pickFront pickSide over'),
     'stroke': _k(_IMAGEN + ' image view front side pick near blobs flat segments'),
     'text': _k('text size extrude bevelDepth align alignY'),
     'light': _k('light energy color size sizeY spread spotSize spotBlend'),

@@ -702,6 +702,34 @@ class Costuras(unittest.TestCase):
         self.assertLessEqual(np.abs(s - chico).max(), 0.01)
 
 
+class LoDeEncima(unittest.TestCase):
+    """Unas alas dibujadas encima asoman por los costados: el borde del cuerpo sigue su curva por debajo."""
+
+    def test_alas_sobre_una_elipse(self):
+        ala = (0.12, 0.43, 0.48)
+        ejes = (0.3, 0.4)
+        capas = [([elipse(*ejes)], VERDE)]
+        for s in (-1, 1):
+            capas.append(([np.array([[s * 0.2, 0.12], [s * 0.33, 0.02], [s * 0.31, -0.14], [s * 0.22, -0.1]])[::s]], ala))
+        img = pintar(capas)
+        color = '#%02x%02x%02x' % tuple(int(round(255 * x)) for x in ala)
+
+        def error(**mas):
+            z, iz, de, v = C.view_profile(img, levels=400, **mas)
+            y = z / 512 - 0.4                                                    # del marco de la vista al del dibujo
+            real = ejes[0] * np.sqrt(np.clip(1 - (y / ejes[1]) ** 2, 0, 1)) * 512
+            medio = np.abs(y) < 0.3
+            return max(np.abs(-iz - real)[medio].max(), np.abs(de - real)[medio].max()), v
+        con, v = error(over=[color])
+        self.assertGreater(error()[0], 15)                                       # píxeles: las alas ensanchan
+        self.assertLess(con, 2.5)
+        self.assertGreater(v['tapado'], 0.15)
+        # un color que no tapa el borde no cambia nada
+        sin, otro = C.view_profile(img, levels=400), C.view_profile(img, levels=400, over='#ff0000')
+        np.testing.assert_allclose(sin[1], otro[1])
+        self.assertEqual(otro[3]['tapado'], 0)
+
+
 class Puntas(unittest.TestCase):
     """La punta libre de un tubo sigue derecha: con otra pieza dibujada encima se doblaba en un labio."""
 
