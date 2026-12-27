@@ -1372,6 +1372,29 @@ def surface_hit(target, at, side='front'):
     return target.matrix_world @ loc, (target.matrix_world.to_3x3().inverted().transposed() @ nor).normalized()
 
 
+def _sin_dorso(me, afuera=1):
+    """A una placa (dos capas planas con sus costados) le deja solo la de adelante. Pegada a una superficie el
+    grosor se pierde: la capa de atrás caía justo sobre la otra y las dos se peleaban en el render (rayas
+    oscuras en el borde de una panza). Otra forma, o una placa que ya no tiene dorso, queda como está.
+    `afuera`: hacia dónde queda la superficie en su Z (-1 en una pieza reflejada)."""
+    zs = [v.co.z * afuera for v in me.vertices]
+    if not zs:
+        return
+    lo, hi = min(zs), max(zs)
+    eps = 1e-3 * (hi - lo)
+    if hi - lo < 1e-9 or any(lo + eps < z < hi - eps for z in zs):
+        return
+    # (una placa: hay caras enteras en la capa de adelante)
+    if not any(all(zs[i] > hi - eps for i in f.vertices) for f in me.polygons):
+        return
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z * afuera < lo + eps], context='VERTS')
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+
+
 def _attach(o, spec, warnings):
     """Coloca el objeto sobre la superficie de otro: ojos, botones, nubes, remaches, parches.
     `attach`: {to, side (front|back|left|right|top|bottom|[x,y,z]), at [x,y,z] (punto aproximado, por
@@ -1386,6 +1409,7 @@ def _attach(o, spec, warnings):
     if p is None:
         warnings.append('«%s»: no toca a «%s» desde %s en %s' % (o.name, tgt.name, side, at))
         return
+    cara_n = n                                      # hacia dónde mira la superficie ahí
     off = float(a.get('offset', 0.0))
     if a.get('anchor') == 'base' and o.type == 'MESH' and o.data.vertices:
         # la base de la pieza (su punto más bajo en Z local) queda sobre la superficie: garras, cuernos,
@@ -1411,11 +1435,22 @@ def _attach(o, spec, warnings):
         # se pega a la curva de la superficie, apilado sobre lo que haya debajo según offset
         # proyectado por su propio eje Z (la normal): conserva la forma; «el punto más cercano» la
         # rompía saltando a otras partes del cuerpo
+        # el eje Z de la pieza en el mundo: reflejada (un ala derecha con escala -1) puede mirar hacia el cuerpo
+        eje_z = o.matrix_world.to_3x3() @ Vector((0, 0, 1))
+        afuera = 1 if eje_z.dot(cara_n) >= 0 else -1
+        if o.type == 'MESH':
+            _sin_dorso(o.data, afuera)
         m = o.modifiers.get('bs_wrap') or o.modifiers.new('bs_wrap', 'SHRINKWRAP')
         m.target, m.wrap_method, m.offset = tgt, 'PROJECT', max(off, 0.0005)
         m.use_project_x = m.use_project_y = False
         m.use_project_z = True
         m.use_negative_direction = m.use_positive_direction = True
+        # la pieza sale plana y una superficie que se inclina (una oreja) la atraviesa: lo que arranca adentro
+        # también tiene que quedar encima, y en la cara que mira para el mismo lado, no en la de atrás aunque
+        # esté más cerca
+        m.wrap_mode = 'OUTSIDE_SURFACE'
+        m.cull_face = 'FRONT' if afuera > 0 else 'BACK'
+        m.use_invert_cull = True
         o.modifiers.move(o.modifiers.find('bs_wrap'), 0)
         niveles = 0
         if o.type == 'MESH' and o.data.edges:
@@ -1424,7 +1459,7 @@ def _attach(o, spec, warnings):
             # por el medio). Se subdivide hasta que la flecha de su arista más larga sobre la curvatura del
             # cuerpo (radio ~ su medida más chica / 2) quede bajo la separación.
             larga = max((o.data.vertices[e.vertices[0]].co - o.data.vertices[e.vertices[1]].co).length
-                        for e in o.data.edges) * max(esc)
+                        for e in o.data.edges) * max(abs(x) for x in esc)
             radio = max(min(tgt.dimensions) / 2, 1e-6)
             cuerda = math.sqrt(4 * radio * max(off, 0.0005))     # flecha c²/8R = separación/2
             # (+1: la curvatura local puede ser más cerrada que la media, y una pieza que se curva mucho,
@@ -1441,11 +1476,11 @@ def _attach(o, spec, warnings):
             # franjas: toma las normales del cuerpo, como si estuviera pintada sobre él
             # (solo la cara de afuera: la de atrás mira al cuerpo, y con la normal de afuera Workbench la
             # ve de espaldas y la oscurece)
-            zs = [v.co.z for v in o.data.vertices]
+            zs = [v.co.z * afuera for v in o.data.vertices]
             medio = (min(zs) + max(zs)) / 2 if zs else 0.0
             vg = o.vertex_groups.get('bs_frente') or o.vertex_groups.new(name='bs_frente')
             vg.remove([v.index for v in o.data.vertices])
-            vg.add([v.index for v in o.data.vertices if v.co.z >= medio], 1.0, 'REPLACE')
+            vg.add([i for i, z in enumerate(zs) if z >= medio], 1.0, 'REPLACE')
             nm = o.modifiers.get('bs_wrap_normales') or o.modifiers.new('bs_wrap_normales', 'DATA_TRANSFER')
             nm.object, nm.use_loop_data, nm.vertex_group = tgt, True, 'bs_frente'
             nm.data_types_loops = {'CUSTOM_NORMAL'}

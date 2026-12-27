@@ -58,7 +58,8 @@ El resultado de `build` trae `outlines` con lo medido por contorno: `method`, `o
   como en el dibujo (el brillo cae en su hueco del ojo). Sin eso cada pieza se gira hacia la normal de
   su centro, que es lo mejor para piezas grandes que dan la vuelta al cuerpo (un ala). Un brillo que se
   parece al fondo cuenta igual si la figura lo encierra, y por color se aceptan detalles chicos.
-- **Pegadas con `wrap`** se subdividen solas lo necesario para seguir la curva sin que el cuerpo las
+- **Pegadas con `wrap`** quedan en una sola capa (el `thickness` no se nota: 0 da lo mismo) y siempre por fuera de
+  la cara que mira a `side`, aunque la pieza se incline (el rosa de una oreja). Se subdividen solas lo necesario para seguir la curva sin que el cuerpo las
   atraviese (según su arista más larga y el tamaño del cuerpo) y toman las normales del cuerpo: se ven
   como pintadas sobre él, sin franjas.
 
