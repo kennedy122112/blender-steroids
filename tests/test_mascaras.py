@@ -148,5 +148,17 @@ class Dibujo(unittest.TestCase):
         self.assertEqual(img[15, 3, 0], 0)
 
 
+class Corrimiento(unittest.TestCase):
+    def test_vuelve_a_su_lugar(self):
+        # una figura corrida un par de píxeles (el redondeo de la caja) vuelve a coincidir; más lejos, no se busca
+        a = np.zeros((60, 50), bool)
+        a[10:40, 12:30] = a[20:26, 30:44] = True
+        for dx, dy in ((0, 0), (1, 0), (-2, 1), (2, -2)):
+            b = np.roll(a, (-dy, -dx), axis=(0, 1))
+            self.assertEqual(M.mejor_corrimiento(a, b, 2), (dx, dy))
+        self.assertEqual(max(map(abs, M.mejor_corrimiento(a, np.roll(a, 9, axis=1), 2))), 2)
+        self.assertEqual(M.mejor_corrimiento(a, np.zeros_like(a), 2), (0, 0))
+
+
 if __name__ == '__main__':
     unittest.main()

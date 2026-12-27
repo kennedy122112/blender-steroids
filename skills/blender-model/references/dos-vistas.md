@@ -126,10 +126,10 @@ tubo se mete en él, sin huecos.
 - **Una figura de vinilo sobre su base** (`examples/nico.json`, un personaje original): cabeza y torso con
   `views` pintado (pelo, piel, impermeable), mangas y piernas con `stroke` por color, manos con `blobs`,
   botas con `views` por color, la base con `lathe` y `exclude`, ojos y botones como calco. Calza 0.987 de
-  frente y 0.975 de costado.
+  frente y 0.987 de costado.
 - **Una figura de vinilo** (`examples/menta.json`, una criatura original de cabeza grande, en pose): una
   oreja de pie y otra caída (con su interior rosado pegado a cada oreja), un brazo que saluda y otro
-  estirado hacia adelante, patas cortas y una cola de pompón (`blobs`). Calza 0.984 de frente y 0.959 de
+  estirado hacia adelante, patas cortas y una cola de pompón (`blobs`). Calza 0.984 de frente y 0.972 de
   costado. De una sola foto o un render de 3/4 no se puede medir: dibuja antes las dos vistas.
 - **No es para** formas con huecos que atraviesan el cuerpo de lado a lado, ni para personajes con poses
   que no se leen en dos vistas (brazos cruzados delante del cuerpo, piernas dobladas): ahí, primitivas.

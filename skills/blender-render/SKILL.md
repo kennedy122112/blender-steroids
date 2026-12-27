@@ -37,7 +37,8 @@ Avisa el tiempo antes de un render largo (Cycles a 1080p con 256 muestras puede 
 `blender-cli compare -Reference ref.png -Path comparar.png [-View front|...] [-Objects a,b] [-Ortho] [-Camera n] [-Preview]`
 renderiza con fondo transparente y el formato de la referencia, detecta la figura en las dos imágenes
 (en la referencia la separa del fondo, también de un visor con degradado y cuadrícula) y **alinea** el
-render: misma altura de figura, centrado y apoyado en la misma base. Entrega una imagen con tres
+render: misma altura de figura, centrado y apoyado en la misma base, con un ajuste fino de hasta 0.25 % del
+alto para que el redondeo a píxeles no cambie el parecido. Entrega una imagen con tres
 paneles: referencia | render alineado | siluetas superpuestas (cian = referencia, magenta = render),
 con guías cada 10 % del alto de la figura. Y medidas en `alignment`:
 - `silhouetteIoU` (0-1): cuánto coinciden las siluetas; sirve para ver si una vuelta mejoró.

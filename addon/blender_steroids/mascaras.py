@@ -109,6 +109,23 @@ def largest_component(m, keep=0.1):
     return m & quedan
 
 
+def mejor_corrimiento(a, b, n):
+    """(dx, dy) de hasta n píxeles con el que b se superpone mejor con a. Alinear por la caja redondea: con el
+    centro justo en medio píxel, la misma figura quedaba un píxel a un lado o al otro según la versión de
+    Blender, y el parecido cambiaba en una centésima."""
+    h, w = a.shape
+    mejor, res = -1.0, (0, 0)
+    # del más chico al más grande: a igual parecido, no se mueve
+    for dx, dy in sorted(((x, y) for x in range(-n, n + 1) for y in range(-n, n + 1)), key=lambda c: c[0] ** 2 + c[1] ** 2):
+        qa = a[max(0, dy):h + min(0, dy), max(0, dx):w + min(0, dx)]
+        qb = b[max(0, -dy):h + min(0, -dy), max(0, -dx):w + min(0, -dx)]
+        comun = int((qa & qb).sum())
+        union = int(a.sum()) + int(b.sum()) - comun
+        if union and comun / union > mejor + 1e-9:
+            mejor, res = comun / union, (dx, dy)
+    return res
+
+
 def bbox(mask):
     ys, xs = np.nonzero(mask)
     if len(ys) == 0:

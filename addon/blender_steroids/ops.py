@@ -2425,9 +2425,14 @@ def op_compose(args):
         canvas = np.zeros((h, ref.shape[1], 4), dtype=np.float32)
         dx = round((rb[0] + rb[2]) / 2 - (gb[0] + gb[2]) / 2)
         dy = rb[1] - gb[1]                              # misma base (filas de abajo arriba)
-        ys, xs = slice(max(0, dy), min(h, ren.shape[0] + dy)), slice(max(0, dx), min(ref.shape[1], ren.shape[1] + dx))
-        canvas[ys, xs] = ren[ys.start - dy:ys.stop - dy, xs.start - dx:xs.stop - dx]
-        ren = canvas
+
+        def poner(img, lienzo, dx, dy):
+            ys, xs = slice(max(0, dy), min(h, img.shape[0] + dy)), slice(max(0, dx), min(lienzo.shape[1], img.shape[1] + dx))
+            lienzo[ys, xs] = img[ys.start - dy:ys.stop - dy, xs.start - dx:xs.stop - dx]
+            return lienzo
+        # la caja se redondea a píxeles enteros: el ajuste fino (0.25 % del alto) deja la mejor superposición
+        fx, fy = mascaras.mejor_corrimiento(rmask, poner(gmask_full, np.zeros_like(rmask), dx, dy), max(1, round(h / 400)))
+        ren = poner(ren, canvas, dx + fx, dy + fy)
         info['scale'] = round(k, 3)
     elif ren.shape[0] != h:
         ren = _resize(ren, round(ren.shape[1] * h / ren.shape[0]), h)
