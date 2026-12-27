@@ -19,7 +19,8 @@
     "front": "menta/frente.png",
     "side": "menta/lado.png",
     "height": 0.25,
-    "thin": 12
+    "thin": 12,
+    "exclude": ["#f0d6a8"]
   },
   "objects": [
     { "name": "Cuerpo", "type": "views", "segments": 64, "material": "Menta", "smooth": true },
@@ -32,7 +33,8 @@
     { "name": "BrazoAdelante", "type": "stroke", "material": "Menta", "smooth": true, "near": [-0.065, 0.066] },
     { "name": "Patas", "type": "stroke", "material": "Menta", "smooth": true,
       "near": [[-0.023, 0.003], [0.023, 0.003]] },
-    { "name": "Pompon", "type": "stroke", "view": "side", "blobs": true, "material": "Crema", "smooth": true },
+    { "name": "Pompon", "type": "stroke", "view": "side", "color": "#f0d6a8", "blobs": true, "material": "Crema",
+      "smooth": true },
     { "name": "DentroA", "type": "outline", "inView": true, "color": "#f296aa", "pick": [0], "plane": "XY",
       "thickness": 0.0008, "material": "Rosa",
       "attach": { "to": "OrejaArriba", "side": "front", "offset": 0.0005, "wrap": true, "project": "view" } },

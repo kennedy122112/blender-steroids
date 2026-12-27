@@ -1,7 +1,7 @@
 # blender-steroids
 
 <p align="center">
-  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.36.1-0a7bbb?style=for-the-badge">
+  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.37.0-0a7bbb?style=for-the-badge">
   <a href="https://github.com/kennedy122112/blender-steroids/actions/workflows/tests.yml"><img alt="Pruebas" src="https://img.shields.io/github/actions/workflow/status/kennedy122112/blender-steroids/tests.yml?branch=main&label=pruebas&style=for-the-badge"></a>
   <img alt="Skills" src="https://img.shields.io/badge/skills-4-5fa500?style=for-the-badge">
   <img alt="Blender" src="https://img.shields.io/badge/Blender-4.2%20%C2%B7%205.x-e87d0d?style=for-the-badge&logo=blender&logoColor=white">
@@ -55,7 +55,7 @@ Todos los modelos de estas imágenes son originales y están en [`examples/`](ex
 
 **De un dibujo a un modelo 3D.** Arriba, el dibujo; abajo, el modelo.
 
-<p align="center"><img width="820" alt="Cuatro dibujos y sus modelos en 3D: una criatura morada con orejas de hoja, un conejo color menta, una regadera verde y un farol rojo con una estrella" src="docs/imagenes/dibujo-a-3d.jpg"></p>
+<p align="center"><img width="820" alt="Cinco dibujos y sus modelos en 3D: un niño con impermeable amarillo, una criatura morada con orejas de hoja, un conejo color menta, una regadera verde y un farol rojo con una estrella" src="docs/imagenes/dibujo-a-3d.jpg"></p>
 
 **Personajes que expresan.** Ocho de los once gestos, con parpadeo y mirada.
 

@@ -64,7 +64,11 @@ tubo se mete en él, sin huecos.
 - **Partes redondas pegadas al cuerpo** (una cola de pompón, un botón, una nariz de bola): no son trazos;
   `contour -Strokes` las lista en `blobs` (centro y radio del círculo que sigue su borde libre, aunque
   tengan una astilla pegada) y las dibuja en blanco. `{"type": "stroke", "blobs": true, ...}` las hace
-  esferas en su lugar de la vista (con `pick` si hay varias).
+  esferas en su lugar de la vista (con `pick` si hay varias). Si la bola tiene **su propio color**, dale ese
+  `color` y ponlo en `exclude` (de la hoja): así se separa aunque se una por un cuello casi tan ancho como
+  ella, con cualquier `thin`, y el cuerpo sale sin su bulto (`examples/menta.json`).
+- **Una pieza que termina debajo de otra** (una manga bajo la mano, un pantalón dentro de la bota): con
+  `color`, el tubo sigue derecho y entra en la que la tapa, sin hueco ni labio; el IoU no cuenta lo tapado.
 - **Patas cortas bajo un cuerpo redondo**: la unión se corta siguiendo la curva del cuerpo (no la
   recta entre las esquinas, que se llevaba una cuña de la panza). Si las patas casi no asoman y están
   juntas o pegadas al borde del cuerpo, la parte visible no dice hacia dónde van: sepáralas un poco en
@@ -106,7 +110,13 @@ tubo se mete en él, sin huecos.
   con `paint` el cuerpo tiene más caras por defecto. Un detalle de otro color (los ojos, unos botones)
   toma el color de alrededor: hazlo aparte con `outline` + `attach`. Lo que en una vista tapa al cuerpo
   (una mano delante del costado) píntalo en el dibujo con un tono de sombra, y no pongas ese tono en
-  `paint`: así se salta; si está en la paleta (o es el color de la piel), pinta ese costado.
+  `paint`: así se salta; si está en la paleta (o es el color de la piel), pinta ese costado. Debajo de un
+  `outline` con `color` y `attach` al cuerpo (los ojos) se pinta lo de alrededor aunque su color se parezca a
+  uno de la paleta (ojos negros y pelo oscuro).
+- **Líneas de lado a lado en el cuerpo**: una sección es entera, así que un escalón de la silueta en una vista
+  se ve como una costura que da toda la vuelta. Los que son más chicos que `tolerance` (el pelo dibujado un
+  píxel más afuera que la piel) se alisan solos; si queda una marca, en el dibujo hay un escalón de verdad:
+  haz que el pelo y la piel terminen en la misma línea, o sube `tolerance` (0.4).
 - **Una pieza de un color con volumen** (una bota, un gorro, la base): `views` con `color` y `pickFront`/
   `pickSide` (la región de ese color en cada vista, de mayor a menor área) sale entera y en su lugar.
 - **Piezas planas por color** (unas alas abiertas detrás del cuerpo): elige las regiones con `pick` (las
@@ -115,11 +125,11 @@ tubo se mete en él, sin huecos.
   pierna corta entre el cuerpo y una bota) va de donde se pega hacia su centro.
 - **Una figura de vinilo sobre su base** (`examples/nico.json`, un personaje original): cabeza y torso con
   `views` pintado (pelo, piel, impermeable), mangas y piernas con `stroke` por color, manos con `blobs`,
-  botas con `views` por color, la base con `lathe` y `exclude`, ojos y botones como calco. Calza 0.984 de
-  frente y 0.972 de costado.
+  botas con `views` por color, la base con `lathe` y `exclude`, ojos y botones como calco. Calza 0.987 de
+  frente y 0.975 de costado.
 - **Una figura de vinilo** (`examples/menta.json`, una criatura original de cabeza grande, en pose): una
   oreja de pie y otra caída (con su interior rosado pegado a cada oreja), un brazo que saluda y otro
-  estirado hacia adelante, patas cortas y una cola de pompón (`blobs`). Calza 0.980 de frente y 0.958 de
+  estirado hacia adelante, patas cortas y una cola de pompón (`blobs`). Calza 0.984 de frente y 0.959 de
   costado. De una sola foto o un render de 3/4 no se puede medir: dibuja antes las dos vistas.
 - **No es para** formas con huecos que atraviesan el cuerpo de lado a lado, ni para personajes con poses
   que no se leen en dos vistas (brazos cruzados delante del cuerpo, piernas dobladas): ahí, primitivas.
