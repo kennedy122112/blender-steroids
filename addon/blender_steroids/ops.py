@@ -1372,6 +1372,21 @@ def surface_hit(target, at, side='front'):
     return target.matrix_world @ loc, (target.matrix_world.to_3x3().inverted().transposed() @ nor).normalized()
 
 
+def _sin_mitad_de_atras(me, afuera=1):
+    """A un `decal` (un disco con dos tapas) le deja solo la de adelante: pegado a una superficie las dos quedan
+    una sobre la otra y Cycles las mezcla en manchas (un ojo moteado; en EEVEE no se nota)."""
+    zs = [v.co.z * afuera for v in me.vertices]
+    eps = 1e-3 * (max(zs) - min(zs)) if zs else 0.0
+    if not zs or min(zs) > -eps or max(zs) < eps:       # ya tiene una sola tapa
+        return
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z * afuera < -eps], context='VERTS')
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+
+
 def _sin_dorso(me, afuera=1):
     """A una placa (dos capas planas con sus costados) le deja solo la de adelante. Pegada a una superficie el
     grosor se pierde: la capa de atrás caía justo sobre la otra y las dos se peleaban en el render (rayas
@@ -1438,8 +1453,9 @@ def _attach(o, spec, warnings):
         # el eje Z de la pieza en el mundo: reflejada (un ala derecha con escala -1) puede mirar hacia el cuerpo
         eje_z = o.matrix_world.to_3x3() @ Vector((0, 0, 1))
         afuera = 1 if eje_z.dot(cara_n) >= 0 else -1
+        calco = spec.get('type', '').lower() == 'decal'
         if o.type == 'MESH':
-            _sin_dorso(o.data, afuera)
+            (_sin_mitad_de_atras if calco else _sin_dorso)(o.data, afuera)
         m = o.modifiers.get('bs_wrap') or o.modifiers.new('bs_wrap', 'SHRINKWRAP')
         m.target, m.wrap_method, m.offset = tgt, 'PROJECT', max(off, 0.0005)
         m.use_project_x = m.use_project_y = False
@@ -1477,7 +1493,7 @@ def _attach(o, spec, warnings):
             # (solo la cara de afuera: la de atrás mira al cuerpo, y con la normal de afuera Workbench la
             # ve de espaldas y la oscurece)
             zs = [v.co.z * afuera for v in o.data.vertices]
-            medio = (min(zs) + max(zs)) / 2 if zs else 0.0
+            medio = min(zs) if calco and zs else (min(zs) + max(zs)) / 2 if zs else 0.0
             vg = o.vertex_groups.get('bs_frente') or o.vertex_groups.new(name='bs_frente')
             vg.remove([v.index for v in o.data.vertices])
             vg.add([i for i, z in enumerate(zs) if z >= medio], 1.0, 'REPLACE')
@@ -2984,7 +3000,8 @@ def op_fit(args):
 # ----------------------------------------------------------------------------------- revisión geométrica
 
 def _world_bvh(o, dg):
-    """BVH de la malla evaluada (con modificadores) en coordenadas del mundo, y una muestra de vértices."""
+    """BVH de la malla evaluada (con modificadores) en coordenadas del mundo, una muestra de puntos de su
+    superficie y si está abierta (tiene bordes sueltos: un cuenco sin grosor, un fondo curvo, una manga)."""
     from mathutils.bvhtree import BVHTree
     e = o.evaluated_get(dg)
     me = e.to_mesh()
@@ -2994,6 +3011,7 @@ def _world_bvh(o, dg):
     e.to_mesh_clear()
     bmesh.ops.triangulate(bm, faces=bm.faces)
     tree = BVHTree.FromBMesh(bm)
+    abierta = any(e.is_boundary for e in bm.edges)
     # puntos repartidos por ÁREA de la superficie, no por vértices: un cono tiene casi todos sus
     # vértices en la base y contarlos daba por «enterrada» una garra que sale de la mano
     import random
@@ -3013,17 +3031,29 @@ def _world_bvh(o, dg):
             samples.append(a + (b - a) * u + (c - a) * v)
     if not samples:
         samples = [t[0] for t in tris[:50]]
-    return tree, samples
+    return tree, samples, abierta
 
 
-def _inside_fraction(samples, tree):
-    """Fracción de los puntos que quedan dentro de una malla cerrada (normal del punto más cercano)."""
+# 24 direcciones repartidas por igual en la mitad de arriba (espiral de Fibonacci)
+_CIELO = [Vector((math.sqrt(1 - z * z) * math.cos(2.39996 * i), math.sqrt(1 - z * z) * math.sin(2.39996 * i), z))
+          for i, z in ((i, (i + 0.5) / 24) for i in range(24))]
+
+
+def _tapado(v, tree):
+    """En una malla abierta el lado de atrás no es «adentro»: un personaje parado en un fondo curvo se ve. Está
+    dentro si la malla lo tapa por los lados y por arriba (un cuerpo bajo un abrigo abierto por el cuello)."""
+    return sum(1 for d in _CIELO if tree.ray_cast(v, d)[0] is not None) >= 0.85 * len(_CIELO)
+
+
+def _inside_fraction(samples, tree, abierta=False):
+    """Fracción de los puntos que quedan dentro de una malla (normal del punto más cercano; si está `abierta`,
+    además tiene que taparlos)."""
     if not samples:
         return 0.0
     dentro = 0
     for v in samples:
         loc, nor, _, dist = tree.find_nearest(v)
-        if loc is not None and (v - loc).dot(nor) < -1e-5:
+        if loc is not None and (v - loc).dot(nor) < -1e-5 and (not abierta or _tapado(v, tree)):
             dentro += 1
     return dentro / len(samples)
 
@@ -3071,8 +3101,8 @@ def op_check(args):
         for b in names[i + 1:]:
             if not cerca(a, b, tol):
                 continue
-            ta, sa = data[a]
-            tb, sb = data[b]
+            ta, sa, aa = data[a]
+            tb, sb, ab = data[b]
             toca = bool(ta.overlap(tb))
             if not toca:
                 # ¿a menos de tol? distancia mínima aproximada con la muestra de vértices
@@ -3080,15 +3110,15 @@ def op_check(args):
                     any((ta.find_nearest(v)[3] or 1e9) <= tol for v in sb)
             if not toca:
                 # encerrada sin tocar las paredes: no flota, está enterrada (y no se ve)
-                toca = (contenida(a, b) and _inside_fraction(sa, tb) >= 0.9) or \
-                    (contenida(b, a) and _inside_fraction(sb, ta) >= 0.9)
+                toca = (contenida(a, b) and _inside_fraction(sa, tb, ab) >= 0.9) or \
+                    (contenida(b, a) and _inside_fraction(sb, ta, aa) >= 0.9)
             if not toca:
                 continue
             tocando[a].add(b)
             tocando[b].add(a)
             if a in decal or b in decal:
                 continue
-            fa, fb = _inside_fraction(sa, tb), _inside_fraction(sb, ta)
+            fa, fb = _inside_fraction(sa, tb, ab), _inside_fraction(sb, ta, aa)
             if max(fa, fb) >= 0.02:
                 cruces.append((a, b, fa, fb))
 
