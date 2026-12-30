@@ -62,6 +62,7 @@ TIPOS = {
     'views': _k(_IMAGEN + ' front side top tolerance roundness segments rings cap paint paintRefine '
                 'pickFront pickSide over'),
     'stroke': _k(_IMAGEN + ' image view front side pick near blobs flat segments'),
+    'hand': _k('holds at arm hand palm grip size curl'),
     'text': _k('text size extrude bevelDepth align alignY'),
     'light': _k('light energy color size sizeY spread spotSize spotBlend'),
     'camera': _k('lens ortho orthoScale clipEnd focus fstop active frame view margin handheld'),
@@ -89,6 +90,15 @@ _MOD_OBJETOS = ('object', 'mirrorObject', 'target', 'offsetObject')
 
 class SpecInvalido(ValueError):
     """El spec tiene errores: no se tocó la escena."""
+
+
+def _agarre():
+    # agarre usa SpecInvalido: se carga recién al revisar una mano
+    try:
+        from . import agarre
+    except ImportError:
+        import agarre
+    return agarre
 
 
 def parecida(k, opciones):
@@ -205,6 +215,11 @@ class _Revision:
             self.existe(o['attach']['to'], donde, 'attach')
         if o.get('onSurface') and self.dic(o['onSurface'], donde + ' onSurface', ON_SURFACE, ('to',)):
             self.existe(o['onSurface']['to'], donde, 'onSurface')
+        if t == 'hand':
+            for x in _agarre().revisar(o):
+                self.error(donde, x)
+            if isinstance(o.get('holds'), str):
+                self.existe(o['holds'], donde, 'holds')
         if o.get('frame') and o['frame'] != 'all':
             if isinstance(o['frame'], list):
                 for n in o['frame']:

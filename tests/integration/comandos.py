@@ -801,4 +801,51 @@ for n, y in (('Delante', -1), ('Detras', 1), ('Horneado', -1), ('Reflejado', 1),
     check('calcos: un decal queda con una sola tapa', (m.get('Mancha') or [9] * 5)[4] == 0, m)
 
 
-correr((calcos, renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))
+def agarre():
+    # la mano de verdad, con las mallas de Blender: toca lo que agarra sin meterse, y es una sola pieza cerrada
+    piezas = [('Palo', {'type': 'cylinder', 'radius': 0.013, 'depth': 0.3}), ('Bola', {'type': 'uv_sphere', 'radius': 0.04}),
+              ('Perla', {'type': 'uv_sphere', 'radius': 0.008}), ('Bandeja', {'type': 'cube', 'size': [0.3, 0.3, 0.02]})]
+    objetos = [{'name': 'Suelta', 'type': 'hand', 'at': [-1, 0, 0], 'arm': [-1, 0.3, 0], 'curl': 0}]
+    for i, (n, d) in enumerate(piezas):
+        objetos += [dict(d, name=n, location=[i, 0, 0.5]),
+                    {'name': 'Mano' + n, 'type': 'hand', 'holds': n, 'arm': [i, 0.4, 0.45], 'hand': 'left' if i % 2 else 'right'}]
+    r = cli('build', '--file', ruta('agarre.blend'), '--spec', spec('agarre.json', {'removeDefaults': True, 'objects': objetos}))
+    check('agarre: build', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
+    h = r.get('hands') or {}
+    check('agarre: elige según el tamaño', [(h.get('Mano' + n) or {}).get('grip') for n, _ in piezas] == ['wrap', 'wrap', 'pinch', 'support'], h)
+    m = cli('exec', '--file', ruta('agarre.blend'), '--script', script('agarre.py', '''
+from mathutils.bvhtree import BVHTree
+dg = bpy.context.evaluated_depsgraph_get()
+result = {}
+for o in bpy.data.objects:
+    if not o.name.startswith('Mano'):
+        continue
+    c = bpy.data.objects[o.name[4:]]
+    bm = bmesh.new(); bm.from_mesh(c.data); bm.transform(c.matrix_world)
+    t = BVHTree.FromBMesh(bm)
+    d = []
+    for v in o.data.vertices:
+        q, n, _, x = t.find_nearest(v.co)
+        d.append(-x if (v.co - q).dot(n) < -0.01 * x else x)
+    b2 = bmesh.new(); b2.from_mesh(o.data)
+    visto, partes = set(), 0
+    for v in b2.verts:
+        if v.index in visto: continue
+        partes += 1; pila = [v]; visto.add(v.index)
+        while pila:
+            for e in pila.pop().link_edges:
+                for w in e.verts:
+                    if w.index not in visto: visto.add(w.index); pila.append(w)
+    result[o.name] = [round(min(d), 4), sum(1 for e in b2.edges if e.is_boundary), partes]
+''')).get('result') or {}
+    for n, _ in piezas:
+        x = m.get('Mano' + n) or [9, 9, 9]
+        check('agarre: Mano%s toca sin meterse, en una pieza' % n, -0.004 < x[0] < 0.002 and x[1:] == [0, 1], m)
+    r = cli('build', '--file', ruta('agarre.blend'), '--spec', spec('agarre2.json', {'objects': [
+        {'name': 'Palo', 'type': 'cylinder', 'radius': 0.03, 'depth': 0.3}, {'name': 'ManoPalo', 'type': 'hand', 'holds': 'Palo', 'arm': [0, 0.4, 0.45]}]}), '--save', ruta('agarre.blend'))
+    ancho = lambda x: ((x.get('hands') or {}).get('ManoPalo') or {}).get('objectSize', [0])[0]
+    check('agarre: si cambia lo que agarra, se vuelve a cerrar', r.get('ok') and cerca(ancho(r), 0.06, 0.002)
+          and len(r['hands']['ManoPalo']['touching']) == 5, r)
+
+
+correr((agarre, calcos, renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))
