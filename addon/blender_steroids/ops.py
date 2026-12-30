@@ -212,6 +212,7 @@ class _Armado:
         self.fuentes = {}
         self.en_vista = {}
         self.movimientos = []
+        self.manos = {}                     # {mano: cómo agarró}
         self.calcos = {}                    # {cuerpo: colores de lo que va pegado encima (ojos, botones)}
         self._pixeles = {}
 
@@ -1009,6 +1010,8 @@ def build_mesh(o, name, armado=None):
                 v.co.z -= zmin
         me.name = name
         return me
+    elif t == 'hand':
+        bm.verts.new((0, 0, 0))                      # la forma sale en _colocar, con lo que agarra ya en su sitio
     elif t == 'decal':
         # mancha de pintura: un disco muy fino que attach + shrinkwrap pegan a una superficie
         w, h = (o.get('size', 0.05),) * 2 if isinstance(o.get('size', 0.05), (int, float)) else o['size'][:2]
@@ -1544,6 +1547,115 @@ def _on_surface(o, spec, warnings):
         o.data.shade_smooth()
     if old.users == 0:
         bpy.data.meshes.remove(old)
+
+
+class _Cosa:
+    """Lo que agarra una mano, medido en el mundo con sus modificadores (lo que necesita agarre.py)."""
+
+    def __init__(self, o):
+        import numpy as np
+        self.arbol, puntos, _ = _world_bvh(o, bpy.context.evaluated_depsgraph_get(), 12000)
+        self.puntos = np.array([tuple(p) for p in puntos])
+
+    def dist(self, ps):
+        import numpy as np
+        r = np.empty(len(ps))
+        for i, p in enumerate(ps):
+            v = Vector(p)
+            q, n, _, d = self.arbol.find_nearest(v)
+            # (el margen: a la altura exacta de una cara, pasado su borde, el redondeo lo daba por adentro)
+            r[i] = -d if (v - q).dot(n) < -0.01 * d else d
+        return r
+
+    def rayo(self, p, d):
+        import numpy as np
+        q = self.arbol.ray_cast(Vector(p) + Vector(d) * 1e-6, Vector(d))[0]
+        return None if q is None else np.array(q)
+
+    def cercano(self, p):
+        import numpy as np
+        return np.array(self.arbol.find_nearest(Vector(p))[0])
+
+
+def _solo_la_mayor(me):
+    """Deja la parte más grande de la malla: donde las yemas tocan la palma queda encerrado un hueco, que es otra parte."""
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    visto, partes = set(), []
+    for v in bm.verts:
+        if v.index in visto:
+            continue
+        visto.add(v.index)
+        pila, parte = [v], []
+        while pila:
+            x = pila.pop()
+            parte.append(x)
+            for e in x.link_edges:
+                w = e.other_vert(x)
+                if w.index not in visto:
+                    visto.add(w.index)
+                    pila.append(w)
+        partes.append(parte)
+    if len(partes) > 1:
+        partes.sort(key=len)
+        bmesh.ops.delete(bm, geom=[v for p in partes[:-1] for v in p], context='VERTS')
+        bm.to_mesh(me)
+    bm.free()
+
+
+def _cerrar_mano(o, spec, warnings):
+    """La mano (agarre.py) cerrada sobre lo que sostiene, con todas sus piezas fundidas en una malla: el remallado las une,
+    y engordarlas antes y adelgazar después cierra los huecos entre las yemas y la palma."""
+    from . import agarre
+    tam = float(spec.get('size') or 0.18)
+    com = dict(lado=spec.get('hand', 'right'), palma=spec.get('palm', 'in'))
+    if spec.get('holds'):
+        piezas, inf = agarre.agarrar(_Cosa(_obj(spec['holds'])), spec['arm'], tam, en=spec.get('at'),
+                                     agarre=spec.get('grip', 'auto'), **com)
+        inf['holds'] = spec['holds']
+        dedos = [k for k in inf['touching'] if k != 'thumb']
+        if not dedos or 'thumb' not in inf['touching'] and inf['grip'] != 'support':
+            warnings.append('«%s»: %s no llega a tocar «%s». Prueba otro punto (at), otra palma (palm) o %s'
+                            % (o.name, 'el pulgar' if dedos else 'ningún dedo', spec['holds'],
+                               'una mano más grande (size %g)' % round(tam * 1.4, 3) if max(inf['objectSize']) > tam
+                               else 'revisa de dónde viene el brazo (arm)'))
+    else:
+        piezas, inf = agarre.suelta(spec['at'], spec['arm'], tam, cierra=float(spec.get('curl', 0.25)), **com)
+    gordo = tam * 0.007
+    v, f = agarre.malla(piezas, gordo)
+    me = bpy.data.meshes.new(o.name)
+    me.from_pydata(v.tolist(), [], f)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    tmp = bpy.data.objects.new('bs_mano', me)
+    _scene().collection.objects.link(tmp)
+    r = tmp.modifiers.new('r', 'REMESH')
+    r.mode, r.voxel_size = 'VOXEL', tam * 0.006
+    s = tmp.modifiers.new('s1', 'SMOOTH')            # antes de adelgazar: con las normales escalonadas del remallado saldría rugosa
+    s.factor, s.iterations = 0.5, 8
+    d = tmp.modifiers.new('d', 'DISPLACE')
+    d.mid_level, d.strength = 0.0, -gordo
+    s = tmp.modifiers.new('s2', 'SMOOTH')
+    s.factor, s.iterations = 0.5, 10
+    bpy.context.view_layer.update()
+    nueva = bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    bpy.data.objects.remove(tmp, do_unlink=True)
+    bpy.data.meshes.remove(me)
+    _solo_la_mayor(nueva)
+    o.matrix_world = Matrix.Identity(4)
+    vieja, o.data = o.data, nueva
+    for m in vieja.materials:
+        nueva.materials.append(m)
+    nueva.shade_smooth()
+    nombre = vieja.name
+    if vieja.users == 0:
+        bpy.data.meshes.remove(vieja)
+    nueva.name = nombre
+    return inf
 
 
 def _bounds(objs):
@@ -2096,7 +2208,7 @@ def _relacionar(objs, warnings):
         _con_nombre(os_['name'], _relacionar_una, o, os_, warnings)
 
 
-def _colocar(objs, warnings):
+def _colocar(objs, warnings, armado):
     """3ª pasada: colocar sobre superficies ya evaluadas (con sus modificadores), en el orden del spec,
     y al final encuadrar las cámaras con `frame` (ya con todo en su lugar)."""
     for o, os_ in objs:
@@ -2106,6 +2218,9 @@ def _colocar(objs, warnings):
         if os_.get('onSurface') and o.type == 'MESH':
             bpy.context.view_layer.update()
             _con_nombre(os_['name'], _on_surface, o, os_, warnings)
+        if os_.get('type') == 'hand' and o.type == 'MESH':
+            bpy.context.view_layer.update()
+            armado.manos[o.name] = _con_nombre(os_['name'], _cerrar_mano, o, os_, warnings)
     bpy.context.view_layer.update()
     for o, os_ in objs:
         if o.type == 'CAMERA' and os_.get('frame'):
@@ -2220,7 +2335,7 @@ def _armar(spec, warnings):
     objs = [p for p in (_pieza(formato.con_hoja(os_, spec.get('sheet')), armado, warnings, cambios)
                         for os_ in (spec.get('objects') or [])) if p]
     _relacionar(objs, warnings)
-    _colocar(objs, warnings)
+    _colocar(objs, warnings, armado)
     keys = _apply_animation(spec.get('animation') or [], warnings, armado)
     en_mano.update({o.name: camara.opciones(os_['handheld']) for o, os_ in objs if o.type == 'CAMERA' and 'handheld' in os_})
     camara.retomar(_scene(), en_mano)
@@ -2230,6 +2345,8 @@ def _armar(spec, warnings):
            'keyframes': keys}
     if armado.movimientos:
         res['motions'] = armado.movimientos
+    if armado.manos:
+        res['hands'] = armado.manos
     if armado.contornos:
         res['outlines'] = armado.contornos
         for n, inf in armado.contornos.items():
@@ -2999,7 +3116,7 @@ def op_fit(args):
 
 # ----------------------------------------------------------------------------------- revisión geométrica
 
-def _world_bvh(o, dg):
+def _world_bvh(o, dg, cuantos=500):
     """BVH de la malla evaluada (con modificadores) en coordenadas del mundo, una muestra de puntos de su
     superficie y si está abierta (tiene bordes sueltos: un cuenco sin grosor, un fondo curvo, una manga)."""
     from mathutils.bvhtree import BVHTree
@@ -3022,7 +3139,7 @@ def _world_bvh(o, dg):
     total = sum(areas) or 1.0
     samples = []
     for (a, b, c), ar in zip(tris, areas):
-        n = ar / total * 500
+        n = ar / total * cuantos
         k = int(n) + (1 if rnd.random() < n - int(n) else 0)
         for _ in range(k):
             u, v = rnd.random(), rnd.random()
