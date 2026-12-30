@@ -88,13 +88,20 @@ def armado():
         {'name': 'Vaso', 'type': 'lathe', 'profile': [[0, 0], [0.5, 0], [0.5, 1], [0.45, 1], [0.45, 0.05], [0, 0.05]],
          'location': [-3, 0, 0]},
         {'name': 'Hielo', 'type': 'cube', 'size': 0.2, 'location': [-3, 0, 0.5]},
+        # sin grosor: la fruta de un cuenco se ve; la correa bajo un abrigo abierto por abajo y por el cuello, no
+        {'name': 'Cuenco', 'type': 'lathe', 'profile': [[0, 0], [0.5, 0], [1, 0.1], [1.2, 0.5]], 'cap': False,
+         'location': [-8, 0, 0]},
+        {'name': 'Fruta', 'type': 'cube', 'size': 0.2, 'origin': 'bottom', 'location': [-8, 0, 0.002]},
+        {'name': 'Abrigo', 'type': 'lathe', 'profile': [[0.5, 0], [0.3, 1], [0.1, 1.2]], 'cap': False,
+         'location': [-12, 0, 0]},
+        {'name': 'Correa', 'type': 'torus', 'majorRadius': 0.3, 'minorRadius': 0.03, 'location': [-12, 0, 0.5]},
         {'name': 'Oculta', 'type': 'cube', 'size': 0.2, 'location': [3, 0, 3], 'hideRender': True}]})
     r = cli('build', '--file', ruta('armado.blend'), '--spec', s, '--save', ruta('armado.blend'))
     check('check: escena de prueba', r.get('ok'), r.get('error'))
     r = cli('check', '--file', ruta('armado.blend'))
     check('check: encuentra las piezas que flotan y solo esas', [f['object'] for f in r.get('floating', [])] == ['Flota', 'Hielo'], r)
-    check('check: encuentra la pieza encerrada en otra',
-          [(b['object'], b['inside']) for b in r.get('buried', [])] == [('Adentro', 'Caja')], r)
+    check('check: encuentra las piezas encerradas en otra, no lo que se ve dentro de un cuenco',
+          {(b['object'], b['inside']) for b in r.get('buried', [])} == {('Adentro', 'Caja'), ('Correa', 'Abrigo')}, r)
     check('check: encuentra las que se cruzan',
           [{c['a'], c['b']} for c in r.get('intersecting', [])] == [{'Caja', 'Cruza'}], r)
     r = cli('check', '--file', ruta('armado.blend'), '--objects', 'Tapa')
@@ -764,7 +771,8 @@ def calcos():
     datos = {'removeDefaults': True, 'objects': [
         {'name': 'Oreja', 'type': 'tube', 'points': [[0, -0.12, 0], [0, 0.12, 0.4]], 'radius': 0.05, 'segments': 32, 'smooth': True},
         calco('Delante', 'front'), calco('Detras', 'back'), calco('Horneado', 'front', wrap='bake'),
-        dict(calco('Reflejado', 'back', wrap='bake'), scale=[-1, 1, 1])]}
+        dict(calco('Reflejado', 'back', wrap='bake'), scale=[-1, 1, 1]),
+        {'name': 'Mancha', 'type': 'decal', 'size': [0.03, 0.05], 'attach': {'to': 'Oreja', 'at': [0, 0, 0.25], 'offset': 0.002}}]}
     r = cli('build', '--file', ruta('calcos.blend'), '--spec', spec('calcos.json', datos))
     check('calcos: build', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
     m = cli('exec', '--file', ruta('calcos.blend'), '--script', script('calcos.py', '''
@@ -772,7 +780,7 @@ dg = bpy.context.evaluated_depsgraph_get()
 oreja = bpy.data.objects['Oreja'].evaluated_get(dg)
 inv = bpy.data.objects['Oreja'].matrix_world.inverted()
 result = {}
-for n, y in (('Delante', -1), ('Detras', 1), ('Horneado', -1), ('Reflejado', 1)):
+for n, y in (('Delante', -1), ('Detras', 1), ('Horneado', -1), ('Reflejado', 1), ('Mancha', -1)):
     o = bpy.data.objects[n]
     me = o.evaluated_get(dg).to_mesh()
     alto = []                                            # cuánto sobresale cada punto de la cara que se ve desde ese lado
@@ -782,12 +790,15 @@ for n, y in (('Delante', -1), ('Detras', 1), ('Horneado', -1), ('Reflejado', 1))
         if ok:
             alto.append((p.y - loc.y) * y)
     z = [round(v.co.z, 5) for v in o.data.vertices]
-    result[n] = [len(alto), round(min(alto), 4), round(max(alto), 4), len(set(z))]
+    # dos tapas en el mismo sitio se mezclan en manchas en Cycles: caras con el mismo centro
+    centros = [tuple(round(x, 5) for x in p.center) for p in me.polygons if p.area > 1e-9]
+    result[n] = [len(alto), round(min(alto), 4), round(max(alto), 4), len(set(z)), len(centros) - len(set(centros))]
 ''')).get('result') or {}
-    for n in ('Delante', 'Detras', 'Horneado', 'Reflejado'):
+    for n in ('Delante', 'Detras', 'Horneado', 'Reflejado', 'Mancha'):
         x = m.get(n) or [0, -1, 9, 9]
         check('calcos: %s entero sobre la superficie inclinada' % n, x[0] > 100 and 0.001 < x[1] and x[2] < 0.004, m)
     check('calcos: sin la capa de atrás (se pelearía con la de adelante)', (m.get('Delante') or [0] * 4)[3] == 1, m)
+    check('calcos: un decal queda con una sola tapa', (m.get('Mancha') or [9] * 5)[4] == 0, m)
 
 
 correr((calcos, renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))

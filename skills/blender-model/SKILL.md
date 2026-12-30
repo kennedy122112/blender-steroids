@@ -153,7 +153,9 @@ modificadores) y devuelve:
 - `floating`: piezas que no tocan nada (garras despegadas, ojos sueltos). Casi siempre es un error.
 - `buried`: piezas con al menos 90 % de su superficie dentro de otra; no se ven (una correa metida en
   el abrigo). Se mide por área, así que una garra con la base hundida en la mano no cuenta como enterrada.
-  Algunas son a propósito (una llama dentro de un farol de vidrio).
+  Algunas son a propósito (una llama dentro de un farol de vidrio). Lo que está en algo abierto que lo deja ver
+  (un cuenco, un fondo curvo con `"cap": false`) no cuenta. Si todo sale enterrado en el fondo, el fondo tiene tapa:
+  `lathe` cierra los extremos por defecto, y esa tapa también le quita la luz a la escena.
 - `intersecting`: pares que se cruzan, con qué fracción de cada uno queda dentro del otro. Muchas son
   uniones a propósito (orejas en la cabeza, manos en las mangas); fíjate en las que deberían ir **por
   fuera** (un bastón que atraviesa el abrigo, una mano que entra en la cara) y en fracciones altas.
