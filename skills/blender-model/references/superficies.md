@@ -32,5 +32,5 @@ y el relieve, a varios tamaños, con nodos: no descarga nada y se ve bien de cer
   Frente a un fondo vacío parece plástico.
 - No la pongas en todo: caras y piezas estilizadas se ven mejor lisas. Una o dos superficies por personaje bastan.
 - No se combina con `maps`, `texture` ni `pixels`. `"surface": null` la quita; cambiar solo el `color` la conserva.
-- **No viaja en GLB, FBX ni los demás**: el archivo lleva el color, la rugosidad y el metálico lisos, y `export` lo avisa.
-  Si el modelo es para un juego o la web, usa `maps`.
+- **En un `export` normal no viaja**: el archivo lleva el color, la rugosidad y el metálico lisos, y lo avisa. Para un juego o la
+  web, `export -Game` pasa el desgaste a imágenes (`references/juegos.md` de `blender-render`).

@@ -1,7 +1,7 @@
 # blender-steroids
 
 <p align="center">
-  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.39.0-0a7bbb?style=for-the-badge">
+  <img alt="Versión" src="https://img.shields.io/badge/versi%C3%B3n-1.40.0-0a7bbb?style=for-the-badge">
   <a href="https://github.com/kennedy122112/blender-steroids/actions/workflows/tests.yml"><img alt="Pruebas" src="https://img.shields.io/github/actions/workflow/status/kennedy122112/blender-steroids/tests.yml?branch=main&label=pruebas&style=for-the-badge"></a>
   <img alt="Skills" src="https://img.shields.io/badge/skills-4-5fa500?style=for-the-badge">
   <img alt="Blender" src="https://img.shields.io/badge/Blender-4.2%20%C2%B7%205.x-e87d0d?style=for-the-badge&logo=blender&logoColor=white">
@@ -45,6 +45,7 @@
 - 📸 **Renderiza** imágenes y animaciones con EEVEE o Cycles, sin congelar tu Blender, y entrega el video en MP4 con su sonido, sin instalar nada más.
 - 🎬 **Filma con varios planos**: dile qué se ve y de cuán cerca (general, medio, la cara, un detalle de la mano) y pone las cámaras, las hace seguir al personaje, evita que algo lo tape y avisa si un corte se vería mal.
 - 📦 **Exporta** a GLB/glTF, FBX, OBJ, STL (impresión 3D), PLY y USD.
+- 🎮 **Prepara modelos para juegos**: los aligera midiendo que no se note, lleva el desgaste de los materiales en imágenes y hace copias para ver de lejos y formas de choque.
 - 🔍 **Lee y audita** un `.blend`: qué hay por colección, objetos sin material, escalas sin aplicar, materiales sin uso.
 
 Todo queda como escena nativa de Blender: objetos con nombre, colecciones, modificadores editables y Ctrl+Z.
@@ -146,6 +147,7 @@ La primera vez el agente instala el add-on en tu Blender y lo abre listo. Verás
 | *"cambia la madera por roble claro y pon la luz más cálida"* | Solo cambia eso: el resto de la escena queda igual |
 | *"que la taza gire una vuelta en 4 segundos"* | Fotogramas clave con interpolación lineal |
 | *"renderízalo en Cycles a 1080p"* | La imagen final, sin bloquear tu Blender |
+| *"prepárame el personaje para un juego"* / *"hazlo más liviano para la web"* | El modelo con muchos menos triángulos y el mismo aspecto, con sus copias para lejos y sus formas de choque si las pides |
 | *"exporta la silla a glb para la web"* / *"a stl para imprimir"* | El archivo listo, con modificadores aplicados |
 | *"¿qué hay en este .blend?"* | Resumen por colección y lo que conviene arreglar |
 
@@ -239,6 +241,7 @@ Windows: `bin\blender-cli.cmd <comando>` (no pasa por PowerShell; `bin/blender-c
 | `render -Path img.png [...]` | Render (en vivo, sobre una copia en segundo plano) |
 | `render ... -Animation [-Estimate] [-Resume] [-MaxMinutes 8] [-Redraw 12,40]` | Animación que se puede cortar y retomar donde iba, con el tiempo y el disco estimados, y aviso de los fotogramas defectuosos |
 | `export -Path m.glb [-Objects a,b]` | GLB, glTF, FBX, OBJ, STL, PLY, USD. Con animación en GLB, glTF y FBX: un clip por movimiento si hay esqueleto, y si no, uno solo con toda la escena |
+| `export -Path m.glb -Game [-Triangles N] [-Texture 1024] [-Lods 2] [-Collision]` | Versión para juegos (GLB, glTF y FBX): muchos menos triángulos sin que se note, medido; el desgaste de `surface` pasado a imágenes; copias para ver de lejos y formas de choque en archivos aparte |
 | `compare -Reference ref.png -Path c.png [-FitView] [-Holes keep] [-Ortho]` | Render alineado a la figura de la referencia, siluetas superpuestas, guías cada 10 % y medidas (IoU, anchos y alturas por guía); `-FitView` busca el ángulo de cámara; `-Holes keep` respeta los agujeros reales; `-Ortho` sin perspectiva, para vistas dibujadas |
 | `check [-Objects a,b]` | Piezas que flotan, enterradas dentro de otras o que se atraviesan |
 | `check -Animation [-Frames 1-48]` | Piezas que se atraviesan al moverse: cuáles, en qué fotogramas y cuánto. `rig` lo hace solo en cada clip |

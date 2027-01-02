@@ -159,7 +159,7 @@ def ejemplo():
     antes = leer(base, 'antes.py', MALLAS + 'result = cajas(reposo())')
     with ThreadPoolExecutor(3) as ex:
         ref = ex.submit(leer, con, 'momentos.py', MOMENTOS)
-        m, *_ = [ex.submit(*t) for t in ((leer, con, 'medir.py', MEDIR), (reabrir, con, '.glb', ref), (reabrir, con, '.fbx', ref),
+        m, *_ = [ex.submit(*t) for t in ((leer, con, 'medir.py', MEDIR), (reabrir, con, '.glb', ref), (reabrir, con, '.fbx', ref), (ligero, con, ref),
                                          (repetir, otra_vez, antes), (mano_en_la_cabeza, base), (toma, base))]
         m = m.result()
     check('unir las piezas no las mueve', antes and corridas(antes, m.get('cajas')) < 1e-5, corridas(antes, m.get('cajas')))
@@ -294,6 +294,22 @@ def reabrir(con, ext, ref):
             error[k] = max(abs(a + c - b) for n in piezas if n != 'Piso'
                            for a, b, c in zip(piezas[n], (m.get(k) or {}).get(n, [9] * 6), corre))
     check('%s: los cinco clips llegan iguales, a menos de medio milímetro' % ext, error and max(error.values()) < 5e-4, error)
+
+
+def ligero(con, ref):
+    """`export -Game` de un personaje: con muchos menos triángulos se dobla igual, en todos los clips."""
+    r = cli('export', '--file', con, '--path', ruta('ligero.glb'), '--objects', 'EsqueletoBrizna', '--game', '--collision')
+    g = r.get('game') or {}
+    check('personaje para juegos: menos de la mitad de triángulos y una cápsula', r.get('ok') and g['triangles']['after'] < 0.5 * g['triangles']['before']
+          and g['collision']['shapes'] == ['EsqueletoBrizna_colision'], r)
+    otro = ruta('ligero.blend')
+    cli('import', '--file', otro, '--path', ruta('ligero.glb'))
+    m, ref = leer(otro, 'momentos_ligero.py', MOMENTOS), ref.result()
+    k = CLIPS[0] + ' 0.1'
+    corre = [a - b for a, b in zip((m.get(k) or {}).get('Cabeza', [9] * 6), ref[k]['Cabeza'])]
+    error = {k: max(abs(a + c - b) for n in piezas if n != 'Piso' for a, b, c in zip(piezas[n], (m.get(k) or {}).get(n, [9] * 6), corre))
+             for k, piezas in ref.items() if isinstance(piezas, dict)}
+    check('personaje para juegos: se mueve igual en los cinco clips, a 4 mm como mucho', error and max(error.values()) < 4e-3, error)
 
 
 def casos():

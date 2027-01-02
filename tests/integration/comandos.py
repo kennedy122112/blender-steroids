@@ -9,6 +9,7 @@ import array
 import glob
 import math
 import os
+import statistics
 import wave
 
 from comun import CLI, EJEMPLOS, check, cli, correr, png, resultados, ruta, script, spec
@@ -429,6 +430,8 @@ result = [dif(a, b), dif(a, c), dif(a, d), dif(e[0], e[3])]
     lineal = [((c / 255 + 0.055) / 1.055) ** 2.4 for c in (0x3f, 0x6f, 0x8f)]
     check('surface: el GLB lleva el color y la rugosidad de base, y lo avisa', any('wood' in w for w in r.get('warnings') or [])
           and all(cerca(x, y) for x, y in zip(pbr.get('baseColorFactor', [0] * 4), lineal)) and cerca(pbr.get('roughnessFactor'), 0.5), [r, pbr])
+    brillo = next((m.get('extensions', {}).get('KHR_materials_sheen', {}) for m in j['materials'] if m['name'] == 'cloth'), {})
+    check('surface: el GLB lleva el brillo de la tela con su intensidad', all(cerca(x, 0.25) for x in brillo.get('sheenColorFactor', [9])), brillo)
     r = cli('exec', '--file', f, '--script', script('sup_exporta.py', '''
 n = lambda: {m.name: len(m.node_tree.nodes) for m in bpy.data.materials}
 antes = n()
@@ -848,4 +851,133 @@ for o in bpy.data.objects:
           and len(r['hands']['ManoPalo']['touching']) == 5, r)
 
 
-correr((agarre, calcos, renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))
+# una bola de dos colores, otra gastada, un parche pegado a la bola y una caja muy simple
+JUEGO = {'removeDefaults': True, 'scene': {'world': {'color': '#808080', 'strength': 0.6}},
+         'materials': [{'name': 'Madera', 'surface': 'wood'}, {'name': 'Rojo', 'color': '#c03020'}, {'name': 'Azul', 'color': '#2040c0'}],
+         'objects': [{'name': 'Sol', 'type': 'light', 'light': 'sun', 'energy': 3, 'rotation': [35, 10, 0]},
+                     {'name': 'Bola', 'type': 'uv_sphere', 'radius': 0.1, 'segments': 96, 'rings': 64, 'location': [0, 0, 0.1],
+                      'material': 'Rojo', 'smooth': True},
+                     {'name': 'Parche', 'type': 'decal', 'size': [0.06, 0.06], 'material': 'Azul',
+                      'attach': {'to': 'Bola', 'side': 'front', 'at': [0, -0.1, 0.1], 'offset': 0.001}},
+                     {'name': 'Gastada', 'type': 'uv_sphere', 'radius': 0.1, 'segments': 64, 'rings': 48, 'location': [0.3, 0, 0.1],
+                      'material': 'Madera', 'smooth': True},
+                     {'name': 'Caja', 'type': 'cube', 'size': 0.1, 'location': [0.6, 0, 0.05], 'material': 'Azul'}]}
+
+
+def juego():
+    """`export -Game`: más ligero sin que se note, el desgaste en imágenes, copias para lejos y formas de choque."""
+    import json
+    import struct
+    f = ruta('juego.blend')
+    r = cli('build', '--file', f, '--spec', spec('juego.json', JUEGO), '--save', f)
+    check('juego: build', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
+    with open(f, 'rb') as g:
+        antes = g.read()
+
+    def dentro(p):
+        with open(p, 'rb') as g:
+            b = g.read()
+        return json.loads(b[20:20 + struct.unpack('<I', b[12:16])[0]])
+
+    r = cli('export', '--file', f, '--path', ruta('suelta.glb'), '--objects', 'Caja')
+    check('export: una pieza suelta, por su nombre', r.get('ok') and [n['name'] for n in dentro(ruta('suelta.glb'))['nodes']] == ['Caja'], r)
+    r = cli('export', '--file', f, '--path', ruta('juego.glb'), '--game', '--texture', '512', '--lods', '2', '--collision')
+    g = r.get('game') or {}
+    t = g.get('triangles') or {}
+    check('juego: muchos menos triángulos, sin apartarse más que lo que no se nota', r.get('ok') and t['after'] < 0.4 * t['before']
+          and 0 < g['maxErrorMm'] < 0.7, r)
+    if not r.get('ok'):
+        return
+    with open(f, 'rb') as h:
+        check('juego: el .blend queda igual', h.read() == antes)
+    j = dentro(ruta('juego.glb'))
+    mat = {m['name']: m for m in j['materials']}
+    pbr = mat.get('Madera', {}).get('pbrMetallicRoughness', {})
+    check('juego: el desgaste viaja en imágenes, y lo liso sigue liso', 'baseColorTexture' in pbr and 'metallicRoughnessTexture' in pbr
+          and 'normalTexture' in mat['Madera'] and 'baseColorFactor' in mat['Rojo']['pbrMetallicRoughness'] and len(j['images']) == 3, mat)
+    lods = g.get('lods') or []
+    check('juego: cada copia pesa menos y dice desde dónde vale', len(lods) == 2 and t['after'] > lods[0]['triangles'] > lods[1]['triangles']
+          and lods[0]['fromMeters'] < lods[1]['fromMeters'] and all(os.path.getsize(x['path']) == x['bytes'] for x in lods)
+          and r['bytes'] > lods[0]['bytes'] > lods[1]['bytes'], lods)
+    check('juego: las copias llevan los mismos nombres', lods and all(sorted(m['name'] for m in dentro(x['path'])['materials']) == sorted(mat)
+          and sorted(n['name'] for n in dentro(x['path'])['nodes']) == ['Bola', 'Caja', 'Gastada', 'Parche'] for x in lods), lods)
+    c = g.get('collision') or {}
+    check('juego: una forma de choque por pieza, sin la que queda dentro', sorted(c.get('shapes', [])) ==
+          ['Bola_colision', 'Caja_colision', 'Gastada_colision'] and c['triangles'] < 200, c)
+
+    mira = '''
+from mathutils.bvhtree import BVHTree
+import numpy as np
+result = {}
+for o in bpy.data.objects:
+    if o.type == 'MESH':
+        m = o.data
+        v = np.array([o.matrix_world @ x.co for x in m.vertices])
+        bm = bmesh.new(); bm.from_mesh(m)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+        n = np.array([x.vector for x in m.corner_normals])
+        result[o.name] = {'tam': np.ptp(v, axis=0).round(4).tolist(), 'centro': ((v.min(0) + v.max(0)) / 2).round(4).tolist(),
+                          'abiertas': sum(1 for e in bm.edges if e.is_boundary), 'caras': len(bm.faces)}
+if 'Bola' in result and 'Parche' in result:
+    a = bpy.data.objects['Bola']
+    arbol = BVHTree.FromPolygons([a.matrix_world @ x.co for x in a.data.vertices], [p.vertices for p in a.data.polygons])
+    p = bpy.data.objects['Parche']
+    d = []
+    for c in p.data.polygons:
+        for q in [p.matrix_world @ c.center] + [p.matrix_world @ p.data.vertices[i].co for i in c.vertices]:
+            x, n, _, l = arbol.find_nearest(q)
+            d.append(l if (q - x).dot(n) > 0 else -l)
+    result['encima'] = min(d)
+'''
+    def abrir(nombre, archivo, codigo):
+        b = ruta(nombre + '_abierto.blend')
+        cli('import', '--file', b, '--path', archivo)
+        x = cli('exec', '--file', b, '--script', script(nombre + '_mira.py', codigo))
+        return x.get('result') or {'error': x}
+    m = abrir('juego', ruta('juego.glb'), mira)
+    check('juego: al abrirlo cada pieza mide lo mismo y sigue cerrada', all(max(abs(a - b) for a, b in zip(m.get(n, {}).get('tam', [9] * 3), [l] * 3)) < 0.0008
+          and m[n]['abiertas'] == 0 for n, l in (('Bola', 0.2), ('Gastada', 0.2), ('Caja', 0.1))) and m['Caja']['caras'] == 12, m)
+    check('juego: lo que va pegado a la piel no queda debajo de ella', m.get('encima', -1) > 0, m)
+    m = abrir('choque', ruta('juego_colision.glb'), mira)
+    check('juego: las formas de choque son cerradas y del tamaño de la pieza', len(m) == 3 and all(x['abiertas'] == 0 for x in m.values())
+          and all(0.18 < x['tam'][0] <= 0.2001 for n, x in m.items() if 'Caja' not in n), m)
+
+    # la madera de la escena y la del archivo, vistas desde arriba: los mismos tonos en los mismos sitios
+    ver = DESDE_ARRIBA + '''
+for o in list(bpy.data.objects):
+    if o.type == 'MESH' and o.name != 'Gastada' or o.type == 'LIGHT':
+        o.hide_render = True
+w = bpy.data.worlds.new('w'); w.use_nodes = True
+w.node_tree.nodes['Background'].inputs[0].default_value = (1, 1, 1, 1)
+bpy.context.scene.world = w
+o = bpy.data.objects['Gastada']
+o.parent = None
+bpy.context.view_layer.update()
+d = o.matrix_world.to_3x3().to_4x4()
+d.translation = (0, 0, 0.1)
+o.matrix_world = d
+t = foto(%r, 1, 1, 0.16, 96, 32)[0][0]
+result = t[::2, ::2, 1].ravel().round(4).tolist()
+'''
+    a, b = (cli('exec', '--file', x, '--script', script(n + '.py', ver % ruta(n + '.png'))) for x, n in
+            ((f, 'jv1'), (ruta('juego_abierto.blend'), 'jv2')))
+    va, vb = a.get('result') or [0, 1], b.get('result') or [0, 1, 2]
+    igual = len(va) == len(vb) and statistics.pstdev(va) > 0.01
+    parecido = statistics.correlation(va, vb) if igual else 0
+    medias = [statistics.fmean(x) for x in (va, vb)]
+    check('juego: la veta se ve igual que en Blender', parecido > 0.7 and cerca(*medias, 0.03), [parecido, medias, a.get('error'), b.get('error')])
+
+    r = cli('export', '--file', f, '--path', ruta('juego.fbx'), '--game', '--texture', '256', '--objects', 'Gastada')
+    sueltas = ((r.get('game') or {}).get('texture') or {}).get('files') or []
+    check('juego: en FBX las imágenes van también sueltas', r.get('ok') and len(sueltas) == 3 and all(png(x) == (256, 256) for x in sueltas), r)
+    r = cli('export', '--file', f, '--path', ruta('tope.glb'), '--game', '--triangles', '600', '--texture', '0')
+    g = r.get('game') or {}
+    check('juego: respeta el tope, avisa si se nota y sin imágenes va liso', r.get('ok') and g['triangles']['after'] <= 600
+          and 'texture' not in g and 'images' not in dentro(ruta('tope.glb')), r)
+    malos = [cli('export', '--file', f, '--path', ruta('x.glb'), '--lods', '2'), cli('export', '--file', f, '--path', ruta('x.obj'), '--game'),
+             cli('export', '--file', f, '--path', ruta('x.glb'), '--game', '--texture', '500'),
+             cli('export', '--file', f, '--path', ruta('x.glb'), '--game', '--lods', '9')]
+    check('juego: lo que no vale se dice antes de escribir nada', all(x.get('ok') is False for x in malos) and not os.path.exists(ruta('x.glb')), malos)
+
+
+correr((juego, agarre, calcos, renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))
