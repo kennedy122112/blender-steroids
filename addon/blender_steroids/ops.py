@@ -2308,6 +2308,34 @@ def _construir(spec, warnings):
     return res
 
 
+def _grosores():
+    """A las piezas con cantos rozados, hasta dónde buscar un canto: un tercio de lo que tienen de grueso. Se mide
+    lanzando rayos hacia adentro; con más, una chapa fina se vería gastada entera."""
+    import numpy as np
+    dg = None
+    for o in _scene().objects:
+        if o.type != 'MESH' or not any(superficies.con_cantos(x.material) for x in o.material_slots):
+            continue
+        dg = dg or bpy.context.evaluated_depsgraph_get()
+        e = o.evaluated_get(dg)
+        me = e.to_mesh()
+        try:
+            escala = o.matrix_world.to_scale()
+            areas = np.array([p.area for p in me.polygons])
+            if not areas.sum():
+                continue
+            hondo = []
+            for i in np.random.default_rng(5).choice(len(areas), 160, p=areas / areas.sum()).tolist():
+                p = me.polygons[i]
+                hit, loc, _, _ = e.ray_cast(p.center - p.normal * 1e-5, -p.normal)
+                if hit:
+                    hondo.append(Vector(a * b for a, b in zip(loc - p.center, escala)).length)
+            if hondo:
+                o[superficies.GROSOR] = round(0.3 * float(np.percentile(hondo, 25)), 6)
+        finally:
+            e.to_mesh_clear()
+
+
 def _armar(spec, warnings):
     from . import camara, contours
     cambios = {'created': [], 'updated': [], 'removed': [], 'replaced': []}
@@ -2336,6 +2364,7 @@ def _armar(spec, warnings):
                         for os_ in (spec.get('objects') or [])) if p]
     _relacionar(objs, warnings)
     _colocar(objs, warnings, armado)
+    _grosores()
     keys = _apply_animation(spec.get('animation') or [], warnings, armado)
     en_mano.update({o.name: camara.opciones(os_['handheld']) for o, os_ in objs if o.type == 'CAMERA' and 'handheld' in os_})
     camara.retomar(_scene(), en_mano)

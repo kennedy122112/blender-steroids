@@ -150,6 +150,7 @@ try:
     import bmesh
     from mathutils import Matrix, Vector
     from mathutils.bvhtree import BVHTree
+    from . import superficies
 except ImportError:             # los tests de arriba no lo necesitan
     bpy = None
 
@@ -538,6 +539,10 @@ class _ComoLuz:
                 v.outputs[0].default_value = lejos
                 self.ojos.append((l.from_socket, l.to_socket))
                 self.nt.links.new(v.outputs[0], l.to_socket)
+        # cada muestra de la imagen lanza sus propios rayos para buscar cantos y rincones: con pocos por muestra alcanza
+        self.rayos = [(x, x.samples) for x in n if x.type == 'AMBIENT_OCCLUSION']
+        for x, _ in self.rayos:
+            x.samples = 1 if que == 'relieve' else 4
         if que == 'relieve':
             return
         p, e = _bsdf(m), self._nodo('ShaderNodeEmission')
@@ -567,6 +572,8 @@ class _ComoLuz:
     def volver(self):
         for de, a in self.ojos:
             self.nt.links.new(de, a)
+        for x, k in self.rayos:
+            x.samples = k
         if self.antes:
             self.nt.links.new(self.antes, self.sale.inputs['Surface'])
         for x in self.nuevos:
@@ -650,6 +657,7 @@ def _vestir(objs, imagenes):
         nombre, m.name = m.name, m.name + '.nodos'
         n.name = nombre
         if 'bs_surface' in n:
+            superficies.quitar(n)
             del n['bs_surface']
         nt, p = n.node_tree, _bsdf(n)
         if p is None:
@@ -908,6 +916,10 @@ class Version:
         lado = int(lado or lado_textura(area, self.tamano))
         self.con_textura = [o.name for o in objs]
         self.materiales = sorted({m.name for o in objs for m in o.data.materials if m})
+        luz = sorted({m.name for o in objs for m in o.data.materials if m and superficies.deja_pasar(m)})
+        if luz:
+            self.avisos.append('La luz que atraviesa no viaja en el archivo, va solo el color: %s. En el motor, ponles un material de hoja '
+                               'o de cera' % ', '.join(luz))
         _desplegar(objs, lado)
         self.imagenes = _hornear(objs, lado, area, 'Modelo')
         _vestir(objs, self.imagenes)

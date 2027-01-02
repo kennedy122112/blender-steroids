@@ -804,6 +804,68 @@ for n, y in (('Delante', -1), ('Detras', 1), ('Horneado', -1), ('Reflejado', 1),
     check('calcos: un decal queda con una sola tapa', (m.get('Mancha') or [9] * 5)[4] == 0, m)
 
 
+def bordes():
+    """Cantos rozados, mugre en los pliegues y luz que atraviesa: cada cosa donde toca, y nada queda al cambiar de idea."""
+    f = ruta('bordes.blend')
+    roja = {'type': 'paint', 'under': '#00ff00', 'edges': 1.5, 'dirt': 0}
+    datos = {'removeDefaults': True, 'scene': {'world': {'color': '#ffffff', 'strength': 1}},
+             'materials': [{'name': 'Roja', 'color': '#c01010', 'surface': roja}, {'name': 'Cal', 'color': '#c0c0c0', 'surface': {'type': 'plaster', 'dirt': 2}},
+                           {'name': 'Hoja', 'surface': 'leaf'}, {'name': 'Cera', 'surface': 'wax'}],
+             'objects': [{'name': 'Cubo', 'type': 'cube', 'size': 0.2, 'location': [0, 0, -0.1], 'material': 'Roja'},
+                         {'name': 'Chapa', 'type': 'cube', 'size': [0.2, 0.2, 0.004], 'location': [0.2, 0, -0.002], 'material': 'Roja'},
+                         {'name': 'Bola', 'type': 'uv_sphere', 'radius': 0.1, 'segments': 64, 'rings': 32, 'location': [0.4, 0, -0.1], 'material': 'Roja', 'smooth': True},
+                         {'name': 'Suelo', 'type': 'plane', 'size': 0.2, 'location': [0.6, 0, 0], 'material': 'Cal'},
+                         {'name': 'Poste', 'type': 'cube', 'size': 0.1, 'location': [0.6, 0, 0.05], 'material': 'Cal'},
+                         {'name': 'Lamina', 'type': 'plane', 'size': 0.2, 'location': [0.8, 0, 0], 'material': 'Hoja'}]}
+    r = cli('build', '--file', f, '--spec', spec('bordes.json', datos), '--save', f)
+    check('bordes: construye sin avisos', r.get('ok') and not r.get('warnings'), r.get('error') or r.get('warnings'))
+    v = cli('exec', '--file', f, '--script', script('bordes_foto.py', DESDE_ARRIBA + '''
+import math
+foto(%r, 5, 1, 0.2, 96, 24)
+verde = lambda a: float((a[..., 1] > a[..., 0]).mean())
+img = bpy.data.images.load(%r, check_existing=False)
+px = np.array(img.pixels).reshape(96, 480, 4)[..., :3]
+pieza = lambda i: px[:, 96 * i:96 * (i + 1)]
+def reparto(i):
+    a = pieza(i); m = np.ones(a.shape[:2], bool); m[5:-5, 5:-5] = False
+    return [verde(a[m]), verde(a[20:-20, 20:-20])]
+suelo = pieza(3).mean(-1)
+junto, lejos = np.r_[suelo[19:22, 30:66].ravel(), suelo[-22:-19, 30:66].ravel()].mean(), np.r_[suelo[3:9].ravel(), suelo[-9:-3].ravel()].mean()
+# la lámina, con una sola luz por detrás
+s = bpy.context.scene
+s.world.node_tree.nodes['Background'].inputs[1].default_value = 0
+l = bpy.data.objects.new('l', bpy.data.lights.new('l', 'SUN')); l.data.energy = 3; l.rotation_euler = (math.pi, 0, 0); s.collection.objects.link(l)
+luz = foto(%r, 5, 1, 0.2, 48, 12)[0][4]
+result = [reparto(0), reparto(1), reparto(2), float(junto / lejos), luz.mean((0, 1)).tolist()]
+''' % (ruta('bordes.png'), ruta('bordes.png'), ruta('hoja.png')))).get('result') or [[0, 1], [0, 1], [1, 1], 9, [0, 0, 0]]
+    check('bordes: la pintura salta en los cantos y no en lo plano', v[0][0] > 0.35 and v[0][1] < 0.1, v)
+    check('bordes: una chapa fina no parece toda canto, ni una bola', v[1][1] < 0.1 and v[2][1] < 0.1, v)
+    check('bordes: la mugre se junta donde se tocan dos piezas', v[3] < 0.8, v)
+    check('bordes: la luz atraviesa la hoja, y sale verde', v[4][1] > 0.1 and v[4][1] > 1.3 * v[4][0] > 0 and v[4][1] > 2 * v[4][2], v)
+    contar = script('bordes_contar.py', '''
+def sale(m):
+    o = next(n for n in m.node_tree.nodes if n.type == 'OUTPUT_MATERIAL')
+    return [l[0].from_node.type if l else None for l in (o.inputs['Surface'].links, o.inputs['Thickness'].links if 'Thickness' in o.inputs else ())]
+result = {m.name: [len(m.node_tree.nodes), sale(m), round(ops._principled(m).inputs['Subsurface Weight'].default_value, 3),
+                   [n.samples for n in m.node_tree.nodes if n.type == 'AMBIENT_OCCLUSION']] for m in bpy.data.materials}
+result['grosor'] = {o.name: o.get('bs_grosor') for o in bpy.data.objects}
+''')
+    antes = cli('exec', '--file', f, '--script', contar).get('result') or {}
+    cli('build', '--file', f, '--spec', ruta('bordes.json'), '--save', f)
+    otra = cli('exec', '--file', f, '--script', contar).get('result') or {}
+    check('bordes: repetir build deja lo mismo', antes and antes == otra, [antes, otra])
+    check('bordes: con muestras para que EEVEE también los encuentre', antes and min(antes['Roja'][3] + antes['Cal'][3]) >= 16, antes)
+    cli('build', '--file', f, '--spec', spec('bordes2.json', {'materials': [{'name': 'Hoja', 'surface': 'wood'}, {'name': 'Cera', 'surface': 'wood'},
+                                                                             {'name': 'Cal', 'surface': None}]}), '--save', f)
+    otra = cli('exec', '--file', f, '--script', contar).get('result') or {}
+    check('bordes: al cambiar de material no queda nada del anterior', antes and antes['Hoja'][1][0] == 'MIX_SHADER' and antes['Cera'][2] == 1
+          and otra['Hoja'][1] == ['BSDF_PRINCIPLED', None] and otra['Cera'][2] == 0 and otra['Hoja'][0] == otra['Cera'][0] and otra['Cal'][0] == 2, [antes, otra])
+    cli('build', '--file', f, '--spec', ruta('bordes.json'), '--save', f)
+    r = cli('export', '--file', f, '--path', ruta('bordes.glb'), '--game', '--texture', '256', '--objects', 'Cubo,Lamina')
+    check('bordes: en la versión para juegos van en imágenes, y avisa de la luz que no viaja', r.get('ok')
+          and r['game']['texture']['materials'] == ['Hoja', 'Roja'] and any('Hoja' in w and 'atraviesa' in w for w in r.get('warnings') or []), r)
+
+
 def agarre():
     # la mano de verdad, con las mallas de Blender: toca lo que agarra sin meterse, y es una sola pieza cerrada
     piezas = [('Palo', {'type': 'cylinder', 'radius': 0.013, 'depth': 0.3}), ('Bola', {'type': 'uv_sphere', 'radius': 0.04}),
@@ -980,4 +1042,4 @@ result = t[::2, ::2, 1].ravel().round(4).tolist()
     check('juego: lo que no vale se dice antes de escribir nada', all(x.get('ok') is False for x in malos) and not os.path.exists(ruta('x.glb')), malos)
 
 
-correr((juego, agarre, calcos, renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))
+correr((juego, bordes, agarre, calcos, renders, ajuste, lectura, luz, reflejos, animacion, secuencia, corte, caminata, choques, caidas, superficies, tipos, contornos, armado))

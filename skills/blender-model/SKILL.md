@@ -236,7 +236,7 @@ Lee la que toque **antes** de usarla: cada una tiene sus parámetros, sus trampa
 | Lo que oscila, cae, rebota, se cierra, se desliza, cuelga o sigue a otro (`motion`) y ciclos de caminata (`blender-cli walk`) | [references/movimiento.md](references/movimiento.md) |
 | Personajes de dos piernas con esqueleto: codos y rodillas que se doblan, poses, saludar, agacharse, caminar, correr, saltar, varios clips en una sola toma, clips para un juego (`blender-cli rig`) | [references/esqueleto.md](references/esqueleto.md) |
 | Look low-poly / pixel art de 32 bits | [references/retro.md](references/retro.md) |
-| Que un material parezca de verdad: madera, tela, cuero, cerámica, esmalte, latón, metal, piedra y yeso con veta, relieve y desgaste (`surface`), sin descargar nada | [references/superficies.md](references/superficies.md) |
+| Que un material parezca de verdad: madera, tela, cuero, cerámica, esmalte, latón, metal, piedra, yeso, pintura saltada en los bordes, pintura de auto, cera y hojas a contraluz, con veta, relieve y desgaste (`surface`), sin descargar nada | [references/superficies.md](references/superficies.md) |
 | Que un render o una animación parezcan filmados: reflejos, entorno de estudio, desenfoque de movimiento, cámara en mano, foco | [references/luz-y-camara.md](references/luz-y-camara.md) |
 | Que un personaje tome algo con la mano (o con las dos), se lo lleve y lo deje en otro sitio; que camine hasta un objeto (`take`, `put` y `to`, en `blender-cli rig`) | [references/manos.md](references/manos.md) |
 | Manos con dedos en una figura quieta, cerradas sobre lo que sostiene: una lanza, un vaso, una pelota (`hand`) | [references/agarre.md](references/agarre.md) |
