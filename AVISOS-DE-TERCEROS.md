@@ -3,7 +3,8 @@
 ## Frontier Blender Skill
 En `addon/blender_steroids/juego.py`, la idea de medir cuánto se aparta una versión ligera y de ahí sacar desde qué distancia
 vale, la de pasar cada valor de un material a una imagen como si fuera luz, y la de las formas de choque siguen
-`blender/game.py`, de Seif Hashish: https://github.com/Hash-7777/frontier_blender_skill. Se distribuye con la misma licencia
+`blender/game.py`; y en `superficies.py`, el repertorio de bordes rozados, mugre en los pliegues, hojas, cera y laca sigue el de
+`blender/matter.py` y `blender/leaves.py`, de Seif Hashish: https://github.com/Hash-7777/frontier_blender_skill. Se distribuye con la misma licencia
 MIT que sigue abajo, del mismo autor.
 
 ## Opus 5.6 Blender Motion Graphics Skill

@@ -191,12 +191,18 @@ class _Revision:
         if o['type'] not in superficies.TIPOS:
             self.error(en, 'no hay una superficie «%s»%s. Hay: %s' % (o['type'], parecida(o['type'], superficies.TIPOS),
                                                                     ', '.join(superficies.TIPOS)))
-        for k, minimo in (('wear', 0), ('scale', 0.001), ('seed', None)):
+        for k, minimo in (('wear', 0), ('scale', 0.001), ('edges', 0), ('dirt', 0), ('seed', None)):
             x = o.get(k)
             if x is not None and (isinstance(x, bool) or not isinstance(x, (int, float)) or minimo is not None and x < minimo):
                 self.error(en, '%s tiene que ser un número%s, no %r' % (k, '' if minimo is None else ' desde %g' % minimo, x))
         if str(o.get('grain', 'x')).lower() not in superficies.VETA:
             self.error(en, 'grain es x, y o z: hacia dónde corre la veta')
+        x = o.get('under')
+        if x is not None and not (isinstance(x, str) and x in superficies.DEBAJO):
+            try:
+                formato.color(x)
+            except Exception:
+                self.error(en, 'under es %s o un color «#rrggbb», no %r' % (', '.join(superficies.DEBAJO), x))
         for k in ('maps', 'texture', 'pixels'):
             if m.get(k):
                 self.error(donde, 'surface y %s dan los dos el color: usa uno' % k)

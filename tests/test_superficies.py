@@ -32,7 +32,8 @@ class Validar(unittest.TestCase):
         return V.revisar({'materials': [dict({'name': 'M'}, **m)]})
 
     def test_buenos(self):
-        for s in list(S.TIPOS) + [{'type': 'wood', 'wear': 0, 'scale': 2, 'grain': 'z', 'seed': -3}, None]:
+        for s in list(S.TIPOS) + [{'type': 'wood', 'wear': 0, 'scale': 2, 'grain': 'z', 'seed': -3}, None,
+                                  {'type': 'paint', 'under': 'wood', 'edges': 2, 'dirt': 0}, {'type': 'metal', 'under': '#aa3322', 'edges': 1}]:
             self.assertEqual(self.revisar(surface=s), ([], []), s)
         self.assertEqual(set(S.TIPOS), set(S._HACER))
 
@@ -41,6 +42,9 @@ class Validar(unittest.TestCase):
                          ('wear tiene que ser un número desde 0', {'surface': {'type': 'wood', 'wear': -1}}),
                          ('scale tiene que ser', {'surface': {'type': 'wood', 'scale': 0}}),
                          ('seed tiene que ser un número, no', {'surface': {'type': 'wood', 'seed': 'a'}}),
+                         ('edges tiene que ser un número desde 0', {'surface': {'type': 'paint', 'edges': -1}}),
+                         ('under es metal, wood', {'surface': {'type': 'paint', 'under': 'mader'}}),
+                         ('under es metal, wood', {'surface': {'type': 'paint', 'under': {}}}),
                          ('grain es x, y o z', {'surface': {'type': 'wood', 'grain': 'largo'}}),
                          ('objeto { … }', {'surface': 5}),
                          ('usa uno', {'surface': 'wood', 'pixels': {'rows': ['a'], 'palette': {'a': '#fff'}}})):
