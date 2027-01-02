@@ -20,7 +20,7 @@ Uso (toda salida es JSON por stdout):
          [--animation [--frames 1-120]] [--transparent] [--shadow-pool 1024]
   render ... --animation --estimate         dibuja tres fotogramas y dice cuánto falta (tiempo y disco)
   render ... --animation --resume [--max-minutes 8]   sigue donde quedó; --redraw 12,40 rehace solo esos
-  export --path modelo.glb|fbx|obj|stl|ply|usd [--objects a,b]
+  export --path modelo.glb|fbx|obj|stl|ply|usd [--objects a,b] [--game [--triangles N] [--texture N] [--lods N] [--collision]]
   contour --image silueta.png [--lathe [--side left]] [--preview vista.png]
                                             analiza una silueta sin construir: método, orden, error
   compare --reference ref.png --path comparar.png [--view front|...] [--objects a,b] [--preview]
@@ -774,6 +774,11 @@ def cmd_export(a):
     args = {'path': os.path.abspath(a.path)}
     if a.objects:
         args['objects'] = [x.strip() for x in a.objects.split(',')]
+    opciones = {k: getattr(a, k) for k in ('triangles', 'texture', 'lods', 'collision') if getattr(a, k) is not None}
+    if a.game:
+        args['game'] = opciones
+    elif opciones:
+        fail('-%s va con -Game (la versión para juegos)' % next(iter(opciones)).capitalize())
     return on_copy('export', args, a)
 
 
@@ -968,6 +973,12 @@ def main(argv):
     sp = p('export')
     sp.add_argument('--path', required=True)
     sp.add_argument('--objects')
+    sp.add_argument('--game', action='store_true', help='versión para juegos: menos triángulos sin que se note y el desgaste en imágenes')
+    sp.add_argument('--triangles', type=int, help='con --game: tope de triángulos de todo el modelo')
+    sp.add_argument('--texture', type=int, help='con --game: lado de las imágenes (256 a 4096; 0, ninguna)')
+    sp.add_argument('--lods', type=int, help='con --game: copias más ligeras para ver de lejos (1 a 3)')
+    sp.add_argument('--collision', nargs='?', const='auto', choices=['auto', 'box', 'capsule', 'hull', 'parts'],
+                    help='con --game: formas simples para los choques, en un archivo aparte')
     sp = p('compare')
     sp.add_argument('--reference', required=True, action='append')
     sp.add_argument('--path', required=True)

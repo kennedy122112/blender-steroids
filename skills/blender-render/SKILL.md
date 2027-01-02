@@ -1,6 +1,6 @@
 ---
 name: blender-render
-description: Renderiza y exporta desde Blender - imágenes finales o vistas rápidas de revisión, secuencias de animación, y modelos en GLB/glTF, FBX, OBJ, STL (impresión 3D), PLY o USD. Úsala cuando el usuario diga "renderiza", "saca una imagen", "muéstrame cómo quedó", "haz un render en Cycles", "exporta a glb / fbx / stl", "pásalo a Unity / Unreal / la web", "para imprimir en 3D", "renderiza la animación", "hazme un video / un mp4".
+description: Renderiza y exporta desde Blender - imágenes finales o vistas rápidas de revisión, secuencias de animación, y modelos en GLB/glTF, FBX, OBJ, STL (impresión 3D), PLY o USD. Úsala cuando el usuario diga "renderiza", "saca una imagen", "muéstrame cómo quedó", "haz un render en Cycles", "exporta a glb / fbx / stl", "pásalo a Unity / Unreal / la web", "prepáralo para un juego", "hazlo más liviano", "pocos polígonos", "con LODs", "con colisiones", "para imprimir en 3D", "renderiza la animación", "hazme un video / un mp4".
 ---
 
 # Renderizar y exportar desde Blender
@@ -125,6 +125,10 @@ modificadores se aplican en el archivo exportado, no en el `.blend`):
 | `.obj` | Intercambio general |
 | `.stl` | Impresión 3D. Revisa antes que la pieza sea cerrada y esté en milímetros correctos (1 m de Blender = 1000 mm) |
 | `.ply`, `.usd/.usdc/.usdz` | Escaneo y nubes de puntos; USD para pipelines y AR de Apple |
+
+**Para un juego o la web**: agrega `-Game` (GLB, glTF o FBX). Aligera el modelo midiendo que no se note, lleva el desgaste de
+`surface` en imágenes y, si se piden, hace copias para ver de lejos (`-Lods 2`) y formas de choque (`-Collision`). Es lo normal
+cuando el destino es un juego o una página; lee antes [references/juegos.md](references/juegos.md). Para imprimir en 3D, no.
 
 **Animación (GLB, glTF y FBX)**
 - Un personaje de `rig`: un clip por movimiento, con su nombre (en FBX algunos programas muestran `Esqueleto|Caminar`). Para

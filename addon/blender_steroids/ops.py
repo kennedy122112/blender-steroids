@@ -3515,6 +3515,111 @@ def _animacion_para_exportar(objetos):
     yield dict(fbx, bake_anim_use_nla_strips=False), {'export_animation_mode': 'SCENE', 'export_anim_scene_split_object': False}
 
 
+@contextlib.contextmanager
+def _brillo_de_tela():
+    """El exportador de glTF escribe el tinte del brillo de tela (sheen) y se olvida de cuánto lleva: uno de 0.25 llegaba
+    como 1, con un velo blanco en los bordes. Mientras exporta, la cantidad va en el tinte."""
+    antes = []
+    for m in bpy.data.materials:
+        p = _principled(m)
+        w, t = (p.inputs['Sheen Weight'], p.inputs['Sheen Tint']) if p else (None, None)
+        if p and not w.is_linked and not t.is_linked and 0 < w.default_value < 1:
+            antes.append((w, t, w.default_value, tuple(t.default_value)))
+            t.default_value = [x * w.default_value for x in t.default_value[:3]] + [1.0]
+            w.default_value = 1.0
+    try:
+        yield
+    finally:
+        for w, t, a, b in antes:
+            w.default_value, t.default_value = a, b
+
+
+def _exportar(path, objetos, sel, incrustar=False):
+    """Escribe el archivo según su extensión: todos los objetos de la escena, o solo los seleccionados. `incrustar`: las
+    imágenes van dentro del FBX (en un GLB van siempre)."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in ('.glb', '.gltf', '.fbx'):
+        from . import rig
+        with rig.colgadas(objetos), _animacion_para_exportar(objetos) as (fbx, gltf):
+            if ext == '.fbx':
+                bpy.ops.export_scene.fbx(filepath=path, use_selection=sel, apply_scale_options='FBX_SCALE_ALL',
+                                         **dict(fbx, path_mode='COPY', embed_textures=True) if incrustar else fbx)
+            else:
+                with _brillo_de_tela():
+                    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB' if ext == '.glb' else 'GLTF_SEPARATE',
+                                              use_selection=sel, export_apply=True, **gltf)
+    elif ext == '.obj':
+        bpy.ops.wm.obj_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
+    elif ext == '.stl':
+        bpy.ops.wm.stl_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
+    elif ext == '.ply':
+        bpy.ops.wm.ply_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
+    elif ext in ('.usd', '.usdc', '.usda', '.usdz'):
+        bpy.ops.wm.usd_export(filepath=path, selected_objects_only=sel)
+    else:
+        raise ValueError('Formato no soportado: %s (glb, gltf, fbx, obj, stl, ply, usd)' % ext)
+
+
+def _para_juego(path, objetos, o):
+    """`export -Game`: la versión ligera (juego.py), sus copias para lejos y las formas de choque, cada una en su archivo."""
+    from . import juego
+    base, ext = os.path.splitext(path)
+    if ext.lower() not in ('.glb', '.gltf', '.fbx'):
+        raise ValueError('-Game es para GLB, glTF o FBX, no para %s' % ext)
+    if not bpy.app.background:
+        raise RuntimeError('-Game cambia la escena mientras trabaja: usa blender-cli export, que lo hace sobre una copia')
+    modo = o.get('collision')
+    if modo and modo not in juego.CHOQUES:
+        raise ValueError('collision «%s» no existe (%s)' % (modo, ', '.join(juego.CHOQUES)))
+    copias = int(o.get('lods') or 0)
+    if not 0 <= copias <= juego.COPIAS:
+        raise ValueError('lods va de 0 a %d' % juego.COPIAS)
+    lado = o.get('texture')
+    if lado and (lado < 64 or lado > 4096 or lado & (lado - 1)):
+        raise ValueError('texture es una potencia de 2, de 64 a 4096 (o 0, para no pasar nada a imágenes)')
+    if o.get('triangles') is not None and o['triangles'] < 12:
+        raise ValueError('triangles es el tope de todo el modelo: al menos 12')
+    v = juego.Version(objetos, o.get('triangles'), lado, copias)
+
+    def escribir(ruta, cuales):
+        for x in bpy.context.view_layer.objects:
+            x.select_set(x in cuales)
+        _exportar(ruta, cuales, True, incrustar=True)
+        return os.path.getsize(ruta)
+
+    sueltas = []
+    if v.con_textura and ext.lower() == '.fbx':      # el FBX no sabe de rugosidad y metal en una imagen: van también sueltas
+        for que, im in v.imagenes.items():
+            im.filepath_raw, im.file_format = '%s_%s.png' % (base, que), 'PNG'
+            im.save()
+            sueltas.append(im.filepath_raw)
+    bytes_ = escribir(path, objetos)
+    cerca = v.niveles[0]
+    pesadas = sorted(((v.curvas[n][0][0], v.curvas[n][i][0], n) for n, i in cerca.items()), reverse=True)[:8]
+    res = {'exported': path, 'bytes': bytes_, 'game': {
+        'triangles': {'before': v.antes, 'after': v.triangulos(cerca)}, 'maxErrorMm': round(v.error(cerca) * 1000, 3),
+        'heaviest': [{'object': n, 'before': a, 'after': b} for a, b, n in pesadas]}}
+    g = res['game']
+    if v.con_textura:
+        g['texture'] = dict({'size': v.lado, 'materials': v.materiales}, **({'files': sueltas} if sueltas else {}))
+    if v.quedan:
+        g['untouched'] = v.quedan
+    for c in range(1, len(v.niveles)):
+        v.lejos(c)
+        ruta = '%s_LOD%d%s' % (base, c, ext)
+        parte = 1.0 / juego.LEJOS ** c
+        g.setdefault('lods', []).append({'path': ruta, 'bytes': escribir(ruta, objetos), 'triangles': v.triangulos(v.niveles[c]),
+                                         'screenHeight': round(parte, 4), 'fromMeters': round(juego.distancia(v.alto, parte), 1)})
+    if modo:
+        formas = juego.choques(v.puntos, modo, v.personajes)
+        ruta = base + '_colision' + ext
+        g['collision'] = {'path': ruta, 'bytes': escribir(ruta, formas), 'type': modo, 'shapes': [x.name for x in formas],
+                          'triangles': sum(len(x.data.polygons) for x in formas)}
+    if v.avisos:
+        res['warnings'] = v.avisos
+    return res
+
+
 def op_export(args):
     path = os.path.abspath(args['path'])
     ext = os.path.splitext(path)[1].lower()
@@ -3533,42 +3638,27 @@ def op_export(args):
                 for x in json.loads(o.get('bs_lleva', '[]')):    # y lo que toma en su toma
                     c = bpy.data.objects.get(x['object'])
                     names = names + [y.name for y in ([c] + list(c.children_recursive) if c else []) if not y.hide_render]
-            elif o.get('bs_rig_pieza') in bpy.data.objects:
+            elif o.get('bs_rig_pieza', '') in bpy.data.objects:
                 names = names + [o['bs_rig_pieza']]
         for o in bpy.context.view_layer.objects:
             o.select_set(o.name in names)
+    objetos = [bpy.data.objects[n] for n in dict.fromkeys(names)] if sel else list(_scene().objects)
+    if args.get('game') is not None:
+        return _para_juego(path, [o for o in objetos if not o.hide_render and o.type not in ('CAMERA', 'LIGHT')], args['game'])
     # los nodos de `surface` no caben en ningún formato de intercambio: va el color, la rugosidad y el metálico de
     # base, y al terminar se rehacen
     lisos = [m for m in bpy.data.materials if 'bs_surface' in m and m.users > int(m.use_fake_user)] if ext != '.stl' else []
     for m in lisos:
         superficies.quitar(m)
     try:
-        if ext in ('.glb', '.gltf', '.fbx'):
-            objetos = [bpy.data.objects[n] for n in names] if sel else list(_scene().objects)
-            from . import rig
-            with rig.colgadas(objetos), _animacion_para_exportar(objetos) as (fbx, gltf):
-                if ext == '.fbx':
-                    bpy.ops.export_scene.fbx(filepath=path, use_selection=sel, apply_scale_options='FBX_SCALE_ALL', **fbx)
-                else:
-                    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB' if ext == '.glb' else 'GLTF_SEPARATE',
-                                              use_selection=sel, export_apply=True, **gltf)
-        elif ext == '.obj':
-            bpy.ops.wm.obj_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
-        elif ext == '.stl':
-            bpy.ops.wm.stl_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
-        elif ext == '.ply':
-            bpy.ops.wm.ply_export(filepath=path, export_selected_objects=sel, apply_modifiers=True)
-        elif ext in ('.usd', '.usdc', '.usda', '.usdz'):
-            bpy.ops.wm.usd_export(filepath=path, selected_objects_only=sel)
-        else:
-            raise ValueError('Formato no soportado: %s (glb, gltf, fbx, obj, stl, ply, usd)' % ext)
+        _exportar(path, objetos, sel)
     finally:
         for m in lisos:
             superficies.aplicar(m, _principled(m), {})
     res = {'exported': path, 'bytes': os.path.getsize(path) if os.path.exists(path) else None}
     if lisos:
         res['warnings'] = ['Los materiales con surface van lisos en el archivo exportado (color, rugosidad y metálico de base): '
-                           '%s' % ', '.join(m.name for m in lisos)]
+                           '%s. Con -Game su desgaste va en imágenes' % ', '.join(m.name for m in lisos)]
     return res
 
 
